@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Generic, NamedTuple, TypeVar
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..files import FileFormat, FileLibrary
 from ..image import ImageCollection, Point
@@ -398,6 +398,7 @@ class Client(ABC):
     models: ClientModels
     device_info: DeviceInfo
 
+    @abstractmethod
     async def connect(self) -> None: ...
 
     class DiscoverStatus(NamedTuple):
@@ -436,7 +437,7 @@ class Client(ABC):
         return None
 
     async def refresh(self):
-        pass
+        return
 
     async def refresh_file_lists(self):
         await self.refresh()
@@ -445,7 +446,7 @@ class Client(ABC):
         return text
 
     async def disconnect(self):
-        pass
+        return
 
     @property
     def user(self) -> User | None:
@@ -465,9 +466,11 @@ class Client(ABC):
         return True
 
     @property
+    @abstractmethod
     def features(self) -> ClientFeatures: ...
 
     @property
+    @abstractmethod
     def performance_settings(self) -> PerformanceSettings: ...
 
     async def __aenter__(self):

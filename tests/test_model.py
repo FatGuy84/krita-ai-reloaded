@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from krita import Document as MockKritaDocument
 from krita import Krita, Selection
-from PyQt5.QtCore import QByteArray, Qt
+from PyQt6.QtCore import QByteArray, Qt
 
 from ai_diffusion.backend.api import WorkflowInput, WorkflowKind
 from ai_diffusion.backend.client import CheckpointInfo, ClientEvent, ClientMessage
@@ -51,7 +51,7 @@ def _make_style(checkpoint: str = "test_sd15.safetensors") -> Style:
 @asynccontextmanager
 async def _model_env(
     krita_doc: MockKritaDocument, workflows_folder: Path
-) -> AsyncGenerator[tuple[DocumentModel, MockClient]]:
+) -> AsyncGenerator[tuple[DocumentModel, MockClient], None]:
     """Async context manager that sets up a fully wired DocumentModel/MockClient pair and tears down
     the Connection cleanly on exit to avoid pending-task warnings."""
     from ai_diffusion.model.root import root as plugin_root

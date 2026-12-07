@@ -5,8 +5,8 @@ import time
 from enum import Enum
 from functools import partial
 
-from PyQt5.QtCore import QEvent, QMetaObject, QObject, QPoint, QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import (
+from PyQt6.QtCore import QEvent, QMetaObject, QObject, QPoint, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QIcon,
@@ -17,7 +17,7 @@ from PyQt5.QtGui import (
     QResizeEvent,
     QTextCursor,
 )
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
@@ -140,7 +140,7 @@ class ActiveRegionWidget(QFrame):
         super().__init__(parent)
         self._root = root
         self._region: RootRegion | Region | None = root
-        self._bindings: list[QMetaObject.Connection] = []
+        self._bindings: list[QMetaObject.Connection | Binding] = []
         self._header_style = header
         self._translation_enabled = True
         self._is_slim = False
@@ -492,7 +492,7 @@ class ActiveRegionWidget(QFrame):
                 action.triggered.connect(partial(link, region))
 
         pos = self._link_region_button.rect().bottomLeft()
-        menu.exec_(self._link_region_button.mapToGlobal(pos))
+        menu.exec(self._link_region_button.mapToGlobal(pos))
 
     @property
     def is_slim(self):
@@ -599,7 +599,7 @@ class ActiveRegionWidget(QFrame):
             pos = self.positive.geometry().bottomRight()
             if self.has_negative:
                 pos = self.negative.geometry().bottomRight()
-            s = QSize(self.fontMetrics().width("EN"), self.fontMetrics().height())
+            s = QSize(self.fontMetrics().horizontalAdvance("EN"), self.fontMetrics().height())
             self._language_button.move(pos.x() - s.width() - 2, pos.y() - s.height() - 2)
             self._language_button.resize(s)
 
@@ -728,7 +728,7 @@ class ActiveRegionWidget(QFrame):
         dialog = InstructionDialog(
             self._last_instruction, self, self.has_negative, self._instruction_to_negative
         )
-        if dialog.exec_() == QDialog.DialogCode.Accepted and dialog.text:
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.text:
             self._last_instruction = dialog.text
             if self.has_negative:
                 self._instruction_to_negative = dialog.to_negative

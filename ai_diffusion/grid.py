@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import ClassVar, cast
 
 from krita import Krita
-from PyQt5.QtCore import QObject, QRect, Qt
-from PyQt5.QtGui import QColor, QFont, QPainter
+from PyQt6.QtCore import QObject, QRect, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter
 
 from .image import Extent, Image
 from .model.jobs import Job, JobKind, JobQueue, JobState

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QInputDialog,
@@ -118,7 +118,7 @@ class GenerateSetBar(QWidget):
                 self,
                 _("Save Set"),
                 _("A set named '{name}' already exists. Replace it?").format(name=name),
-                QMessageBox.Yes | QMessageBox.Cancel,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
@@ -133,7 +133,7 @@ class GenerateSetBar(QWidget):
             self,
             _("Delete Set"),
             _("Delete the set '{name}'?").format(name=name),
-            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return

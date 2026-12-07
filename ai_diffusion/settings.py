@@ -7,7 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, pyqtSignal
 
 from .localization import translate as _
 from .platform_tools import is_macos, is_windows
@@ -101,15 +101,15 @@ class ImageFileFormat(Enum):
 
     @property
     def quality(self):
-        if self in [ImageFileFormat.png]:
+        if self == ImageFileFormat.png:
             return 85
-        elif self in [ImageFileFormat.png_small]:
+        elif self == ImageFileFormat.png_small:
             return 50
-        elif self in [ImageFileFormat.webp]:
+        elif self == ImageFileFormat.webp:
             return 80
-        elif self in [ImageFileFormat.webp_lossless]:
+        elif self == ImageFileFormat.webp_lossless:
             return 100
-        elif self in [ImageFileFormat.jpeg]:
+        elif self == ImageFileFormat.jpeg:
             return 85
         else:
             return 85

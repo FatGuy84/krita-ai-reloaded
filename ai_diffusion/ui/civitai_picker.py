@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-from PyQt5.QtCore import QRect, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import (
+from PyQt6.QtCore import QRect, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import (
     QColor,
     QDesktopServices,
     QGuiApplication,
@@ -11,7 +11,7 @@ from PyQt5.QtGui import (
     QPainter,
     QPixmap,
 )
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,

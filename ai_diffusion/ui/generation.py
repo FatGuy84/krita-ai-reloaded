@@ -6,7 +6,7 @@ from textwrap import wrap as wrap_text
 from typing import ClassVar, cast
 
 from krita import Krita
-from PyQt5.QtCore import (
+from PyQt6.QtCore import (
     QEvent,
     QItemSelectionModel,
     QMetaObject,
@@ -17,7 +17,8 @@ from PyQt5.QtCore import (
     QUuid,
     pyqtSignal,
 )
-from PyQt5.QtGui import (
+from PyQt6.QtGui import (
+    QAction,
     QColor,
     QGuiApplication,
     QIcon,
@@ -28,10 +29,10 @@ from PyQt5.QtGui import (
     QPainter,
     QPalette,
 )
-from PyQt5.QtWidgets import (
-    QAction,
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -64,7 +65,7 @@ from ..settings import settings
 from ..style import Styles
 from ..text import create_mode_label
 from ..util import client_logger as log
-from ..util import ensure, flatten, sequence_equal
+from ..util import ensure, flatten, is_one, sequence_equal
 from . import actions, theme
 from .region import RegionPromptWidget
 from .widget import (
@@ -182,13 +183,13 @@ class HistoryWidget(QListWidget):
         self._collapsed_batches: set[str] = set()
         self._active_header: QListWidgetItem | None = None  # last clicked batch header
 
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setResizeMode(QListView.Adjust)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setFlow(QListView.LeftToRight)
-        self.setViewMode(QListWidget.IconMode)
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setViewMode(QListView.ViewMode.IconMode)
         self.setIconSize(theme.screen_scale(self, QSize(self._thumb_size, self._thumb_size)))
-        self.setFrameStyle(QListWidget.NoFrame)
+        self.setFrameStyle(QFrame.Shape.NoFrame)
         self.setStyleSheet(self._list_css)
         self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.setDragEnabled(False)
@@ -277,7 +278,7 @@ class HistoryWidget(QListWidget):
             self._last_job_params = job.params
             prompt = job.params.name if job.params.name != "" else "<no prompt>"
             strength = job.params.metadata.get("strength", 1.0)
-            strength = f"{strength * 100:.0f}% - " if strength != 1.0 else ""
+            strength = f"{strength * 100:.0f}% - " if not is_one(strength) else ""
 
             header = QListWidgetItem(f"{job.timestamp.astimezone():%H:%M} - {strength}{prompt}")
             header.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -343,7 +344,7 @@ class HistoryWidget(QListWidget):
         title = params.name if params.name != "" else "<no prompt>"
         if len(title) > 70:
             title = title[:66] + "..."
-        if params.strength != 1.0:
+        if not is_one(params.strength):
             title = f"{title} @ {params.strength * 100:.0f}%"
         style = Styles.list().find(params.style)
         strings: list[str | list[str]] = [
@@ -510,7 +511,7 @@ class HistoryWidget(QListWidget):
             rect = self.visualItemRect(selected[0])
             font = self._apply_button.fontMetrics()
             context_visible = rect.width() >= 0.6 * self.iconSize().width()
-            apply_text_visible = font.width(_("Apply")) < 0.35 * rect.width()
+            apply_text_visible = font.horizontalAdvance(_("Apply")) < 0.35 * rect.width()
             apply_pos = QPoint(rect.left() + 3, rect.bottom() - self._apply_button.height() - 2)
             if context_visible:
                 cw = self._context_button.width()
@@ -1053,16 +1054,16 @@ class HistoryWidget(QListWidget):
 
     def _discard_image(self, confirm=True):
         confirm = confirm and settings.confirm_discard_image
-        reply = QMessageBox.Yes
+        reply = QMessageBox.StandardButton.Yes
         if confirm:
             reply = QMessageBox.warning(
                 self,
                 _("Discard Image"),
                 _("Are you sure you want to discard the selected images?"),
-                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes,
             )
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             items = self.selectedItems()
             if len(items) == 0 and self._active_header is not None:
                 self._discard_batch(self._active_header, confirm=False)
@@ -1084,10 +1085,10 @@ class HistoryWidget(QListWidget):
                 self,
                 _("Discard Batch"),
                 _("Are you sure you want to discard all images of this batch?"),
-                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes,
             )
-            if reply != QMessageBox.Yes:
+            if reply != QMessageBox.StandardButton.Yes:
                 return
         self._active_header = None
         for job_id in header_item.data(Qt.ItemDataRole.UserRole + 2) or []:
@@ -1106,10 +1107,10 @@ class HistoryWidget(QListWidget):
             self,
             _("Clear History"),
             _("Are you sure you want to discard all generated images?"),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             self._model.jobs.clear()
             self.clear()
             # the headers are gone, the next result must not try to join one
@@ -1200,7 +1201,7 @@ class CustomInpaintWidget(QWidget):
         )
         self.context_combo.setMinimumContentsLength(20)
         self.context_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLength
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.context_combo.currentIndexChanged.connect(self.set_context)
 
@@ -1238,7 +1239,7 @@ class CustomInpaintWidget(QWidget):
 
     def update_widgets_enabled(self):
         arch = self._model.arch
-        self.fill_mode_combo.setEnabled(self.model.strength == 1.0 and not self.model.is_editing)
+        self.fill_mode_combo.setEnabled(is_one(self.model.strength) and not self.model.is_editing)
         self.use_inpaint_button.setEnabled(arch.is_sdxl_like or arch.has_controlnet_inpaint)
         self.use_prompt_focus_button.setVisible(arch is Arch.sd15 or arch.is_sdxl_like)
         self.edit_mode_switch.setEnabled(self.model.can_toggle_edit)
@@ -1378,7 +1379,7 @@ class GenerationWidget(QWidget):
         self.region_prompt = RegionPromptWidget(self)
         layout.addWidget(self.region_prompt)
 
-        self.strength_slider = StrengthWidget(parent=self)
+        self.strength_slider = StrengthWidget()
         self.layer_count_widget = LayerCountWidget(self)
         self.layer_count_widget.setVisible(False)
         self.add_region_button = create_wide_tool_button("region-add", _("Add Region"), self)
@@ -1386,7 +1387,7 @@ class GenerationWidget(QWidget):
             "control-add", _("Add Control Layer"), self
         )
         strength_layout = QHBoxLayout()
-        strength_layout.addWidget(self.strength_slider)
+        strength_layout.addWidget(self.strength_slider.widget())
         self.sweep_button = QToolButton(self)
         self.sweep_button.setText("⇅")
         self.sweep_button.setToolTip(
@@ -1651,7 +1652,7 @@ class GenerationWidget(QWidget):
     def _open_strength_sweep(self):
         from .strength_sweep import StrengthSweepDialog
 
-        StrengthSweepDialog(self.model, self).exec_()
+        StrengthSweepDialog(self.model, self).exec()
 
     def _toggle_preview(self, on: bool):
         settings.show_generation_preview = on
@@ -1814,7 +1815,7 @@ class GenerationWidget(QWidget):
         pos = QPoint(0, self.generate_button.height())
         if not self.model.edit_mode and self.model.arch.is_edit:
             menu = self.edit_menu
-        elif self.model.strength == 1.0:
+        elif is_one(self.model.strength):
             if self.model.region_only:
                 menu = self.generate_region_menu
             elif self.model.document.selection_bounds:
@@ -1844,7 +1845,7 @@ class GenerationWidget(QWidget):
             extra += [menu.addSeparator(), menu.addMenu(self.ai_select_menu)]
 
         menu.setFixedWidth(width)
-        menu.exec_(self.generate_button.mapToGlobal(pos))
+        menu.exec(self.generate_button.mapToGlobal(pos))
         for action in extra:
             menu.removeAction(action)
 
@@ -1889,7 +1890,7 @@ class GenerationWidget(QWidget):
             if is_edit:
                 icon = "edit"
                 text = _("Edit")
-            elif self.model.strength == 1.0:
+            elif is_one(self.model.strength):
                 icon = "workspace-generation"
                 text = _("Generate")
             else:
@@ -1908,7 +1909,7 @@ class GenerationWidget(QWidget):
                 text += " " + _("Region")
             if mode is InpaintMode.custom:
                 text += " " + _("(Custom)")
-            if self.model.strength == 1.0 and not is_edit:
+            if is_one(self.model.strength) and not is_edit:
                 if mode is InpaintMode.custom:
                     icon = "inpaint-custom"
                 elif is_region_only:

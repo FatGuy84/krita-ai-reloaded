@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtCore import QObject, QSize, Qt
-from PyQt5.QtGui import QColor, QFontMetrics, QGuiApplication, QIcon, QPalette, QPixmap
-from PyQt5.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
+from PyQt6.QtCore import QObject, QSize, Qt
+from PyQt6.QtGui import QColor, QFontMetrics, QGuiApplication, QIcon, QPalette, QPixmap
+from PyQt6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..backend.client import Client
 from ..files import FileFormat
@@ -27,7 +27,7 @@ highlight = "#80d0f0" if is_dark else "#335577"
 strong_highlight = "#70d0ff" if is_dark else "#2040ff"
 progress_alt = "#a16207" if is_dark else "#ca8a04"
 active = _palette.color(QPalette.ColorRole.Highlight).name()
-line = _palette.color(QPalette.ColorRole.Background).darker(120).name()
+line = _palette.color(QPalette.ColorRole.Window).darker(120).name()
 line_base = _palette.color(QPalette.ColorRole.Base).darker(120).name()
 
 
@@ -104,7 +104,7 @@ def checkpoint_icon(arch: Arch, format: FileFormat | None = None, client: Client
         return icon("sd-version-illu-v")
     elif arch is Arch.chroma:
         return icon("sd-version-chroma")
-    elif arch.is_qwen_like:
+    elif arch.is_qwen_like or arch is Arch.qwen2:
         return icon("sd-version-qwen")
     elif arch is Arch.zimage:
         return icon("sd-version-z-image")

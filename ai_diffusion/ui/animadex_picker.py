@@ -5,9 +5,9 @@ import html
 import random
 from datetime import datetime
 
-from PyQt5.QtCore import QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,

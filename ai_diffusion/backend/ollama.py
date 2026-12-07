@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from PyQt5.QtCore import QByteArray, QUrl
-from PyQt5.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PyQt6.QtCore import QByteArray, QUrl
+from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from ..settings import settings
 from ..util import client_logger as log
@@ -225,7 +225,7 @@ class Generation:
         reply, self._reply = self._reply, None
         if reply is None or self._future is None or self._future.done():
             return
-        code = reply.error()  # type: ignore (bug in PyQt5-stubs)
+        code = reply.error()  # type: ignore (bug in PyQt6-stubs)
         if code == QNetworkReply.NetworkError.OperationCanceledError:
             self._future.cancel()
         elif code != QNetworkReply.NetworkError.NoError:

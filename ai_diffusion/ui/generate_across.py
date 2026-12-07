@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar, NamedTuple
 
-from PyQt5.QtCore import QObject
-from PyQt5.QtGui import QKeyEvent, QKeySequence
-from PyQt5.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QMessageBox, QWidget
+from PyQt6.QtCore import QObject
+from PyQt6.QtGui import QKeyEvent, QKeySequence
+from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QMessageBox, QWidget
 
 from ..backend.client import ClientModels, resolve_arch
 from ..backend.lora_manager import arch_for_base_model, load_cached_loras
@@ -211,7 +211,7 @@ def _confirm_dropped(entries: list[_Entry], check: LoraArchCheck, parent: QWidge
         + "\n".join(lines)
         + "\n\n"
         + _("Continue?"),
-        QMessageBox.Yes | QMessageBox.Cancel,
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
     )
     return answer == QMessageBox.StandardButton.Yes
 

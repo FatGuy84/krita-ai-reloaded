@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from PyQt5.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QIcon, QKeyEvent, QPainter, QPixmap
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QIcon, QKeyEvent, QPainter, QPixmap
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
@@ -617,7 +617,7 @@ class StyleBrowser(QWidget):
             _("Delete the style '{name}'? This removes its file and cannot be undone.").format(
                 name=style.name
             ),
-            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
         )
         if confirm == QMessageBox.StandardButton.Yes:
             Styles.list().delete(style)  # _reload runs via the changed signal

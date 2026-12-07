@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from krita import Krita
-from PyQt5.QtCore import QFile, Qt, QUrl, pyqtSignal
-from PyQt5.QtGui import QDesktopServices, QKeySequence
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QFile, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -15,7 +15,6 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QShortcut,
     QSizePolicy,
     QSplitter,
     QTabWidget,
@@ -45,7 +44,7 @@ _SORT_DATE = "date"
 
 def _move_to_trash(path: str) -> bool:
     # Qt < 5.15 has no trash support - the library then deletes outright. The static
-    # PyQt5 overload returns (ok, path_in_trash), a tuple that is always truthy.
+    # PyQt6 overload returns (ok, path_in_trash), a tuple that is always truthy.
     move = getattr(QFile, "moveToTrash", None)
     if move is None:
         return False
@@ -317,7 +316,7 @@ class WildcardBrowser(QWidget):
             self,
             _("Unsaved Changes"),
             _("Discard unsaved changes to") + f" __{self._current_name}__?",
-            QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         return result == QMessageBox.StandardButton.Discard
@@ -408,7 +407,7 @@ class WildcardBrowser(QWidget):
             self,
             _("Delete Wildcard"),
             _("Move") + f" __{name}__ ({count} " + _("lines") + ") " + _("to the trash?"),
-            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if answer != QMessageBox.StandardButton.Yes:

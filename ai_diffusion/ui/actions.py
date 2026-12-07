@@ -1,5 +1,5 @@
 from krita import Krita
-from PyQt5.QtWidgets import QInputDialog
+from PyQt6.QtWidgets import QInputDialog
 
 from ..localization import translate as _
 from ..model.model import Workspace

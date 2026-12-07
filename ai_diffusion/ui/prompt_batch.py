@@ -5,8 +5,8 @@ import random
 import re
 import time
 
-from PyQt5.QtCore import QSize
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QSize
+from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QDialog,

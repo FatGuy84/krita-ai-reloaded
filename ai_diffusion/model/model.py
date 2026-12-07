@@ -16,8 +16,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, NamedTuple
 
-from PyQt5.QtCore import QMetaObject, QObject, Qt, QUuid, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QImage, QPainter
+from PyQt6.QtCore import QMetaObject, QObject, Qt, QUuid, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QImage, QPainter
 
 from .. import eventloop, util
 from ..backend import resolution, workflow
@@ -76,7 +76,7 @@ from ..text import (
     sequential_groups,
     strip_prompt_comments,
 )
-from ..util import PluginError, clamp, ensure, trim_text, unique
+from ..util import PluginError, clamp, ensure, is_one, trim_text, unique
 from ..util import client_logger as log
 from .connection import Connection, ConnectionState
 from .control import ControlLayer
@@ -370,7 +370,7 @@ class DocumentModel(QObject, ObservableProperties):
             conditioning, ref_layers = self._add_reference_layers(conditioning)
 
         original_conditioning = conditioning
-        inpaint_instruction = inpaint_mode if strength == 1.0 else None
+        inpaint_instruction = inpaint_mode if is_one(strength) else None
         conditioning, loras, prompt_meta = workflow.prepare_prompts(
             conditioning, self.style, seed, arch, inpaint_instruction, ref_layers
         )
@@ -1409,7 +1409,7 @@ class DocumentModel(QObject, ObservableProperties):
 
     def _performance_settings(self, client: Client):
         result = client.performance_settings
-        if self.resolution_multiplier != 1.0:
+        if not is_one(self.resolution_multiplier):
             result.resolution_multiplier = self.resolution_multiplier
         return result
 
@@ -1942,7 +1942,7 @@ class AnimationWorkspace(QObject, ObservableProperties):
         animation_id = str(uuid.uuid4())
 
         for frame in range(start_frame, end_frame + 1):
-            if layer.node.hasKeyframeAtTime(frame) or m.strength == 1.0:
+            if layer.node.hasKeyframeAtTime(frame) or is_one(m.strength):
                 canvas: Image | Extent = extent
                 if m.strength < 1.0 or m.is_editing:
                     canvas = layer.get_pixels(time=frame)
@@ -2065,11 +2065,12 @@ def get_selection_modifiers(
 ):
     if arch is InpaintContext.mask_bounds:  # use exact bounds, no padding
         return SelectionModifiers(multiple=1)
+    assert isinstance(arch, Arch)
 
     feather = settings.selection_feather / 100
     invert = False
 
-    if inpaint_mode is InpaintMode.replace_background and strength == 1.0:
+    if inpaint_mode is InpaintMode.replace_background and is_one(strength):
         # only minimal grow/feather as there is often no desired transition between
         # forground object and background (to be replaced by something else entirely)
         feather = min(feather, 0.01)
@@ -2081,7 +2082,7 @@ def get_selection_modifiers(
         pad_rel=settings.selection_padding / 100,
         pad_offset_px=settings.selection_grow_offset,
         size_min_px=min_size,
-        multiple=resolution.diffusion_multiple,
+        multiple=resolution.diffusion_multiple(arch),
         invert=invert,
     )
 

@@ -7,9 +7,9 @@ import re
 import tempfile
 from pathlib import Path
 
-from PyQt5.QtCore import QEvent, QObject, Qt, QTimer, QUrl
-from PyQt5.QtGui import QCursor, QGuiApplication, QPixmap, QTextCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
+from PyQt6.QtGui import QCursor, QGuiApplication, QPixmap, QTextCursor
+from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
