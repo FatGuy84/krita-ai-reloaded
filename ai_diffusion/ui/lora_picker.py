@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from PyQt5.QtCore import QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPixmap
@@ -107,10 +108,14 @@ _VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov")
 
 
 def _is_video_url(url: str) -> bool:
-    # the real filename is in the `path` query param (e.g. /api/lm/previews?path=...mp4),
-    # so check the whole url rather than stripping the query string
-    lower = url.lower()
-    return any(lower.endswith(ext) for ext in _VIDEO_EXTENSIONS)
+    # Lora Manager serves previews as /api/lm/previews?path=...mp4&v=<mtime>: the real
+    # filename is in the `path` query param, followed by a cache-buster, so check the
+    # url path and every query value rather than only the end of the whole url
+    parts = urlsplit(url)
+    candidates = [parts.path]
+    for values in parse_qs(parts.query).values():
+        candidates.extend(values)
+    return any(c.lower().endswith(_VIDEO_EXTENSIONS) for c in candidates)
 
 
 _COMMERCIAL_COLORS = {"yes": QColor(60, 170, 75), "no": QColor(205, 60, 55)}
