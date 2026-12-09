@@ -122,6 +122,11 @@ each cell is labelled with what sets it apart: the prompt parts not every image
 shares (the evaluated wildcards), plus the seed when seeds differ. The grid is
 saved to the grid folder like the others.
 
+To compare hand-picked images instead, Ctrl/Shift+Click them in the history
+(across batches if you like), right-click and pick **Create Grid from
+Selection**. Cells follow the history order and are labelled the same way;
+images of different sizes keep their aspect ratio inside their cell.
+
 ![Create Grid: a Loop Generate batch laid out as a labelled grid from the history](media/demo-create-grid.gif)
 
 ![Wildcard library: search a file, insert it as a sequential group, one image per entry](media/demo-wildcard-library.gif)

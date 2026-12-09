@@ -52,7 +52,7 @@ from PyQt5.QtWidgets import (
 from ..backend.api import InpaintContext, SegmentMode
 from ..backend.resources import Arch
 from ..backend.workflow import FillMode, InpaintMode
-from ..grid import batch_grid, open_in_new_document, save_grid
+from ..grid import batch_grid, open_in_new_document, save_grid, selection_grid
 from ..image import Bounds, Extent, Image
 from ..localization import translate as _
 from ..model.jobs import Job, JobKind, JobParams, JobQueue, JobState
@@ -690,6 +690,24 @@ class HistoryWidget(QListWidget):
         save_grid(grid)
         open_in_new_document(grid, name)
 
+    def _grid_from_selection(self):
+        # selectedItems() is in click order, the grid follows the history instead
+        items = sorted(self.selectedItems(), key=self.row)
+        images = []
+        for item in items:
+            job_id, image_index = self.item_info(item)
+            if job := self._model.jobs.find(job_id):
+                images.append((job, image_index or 0))
+        result = selection_grid(images)
+        if result is None:
+            QMessageBox.information(
+                self, _("Create Grid"), _("Select at least two images to create a grid.")
+            )
+            return
+        grid, name = result
+        save_grid(grid)
+        open_in_new_document(grid, name)
+
     def _toggle_batch_collapse(self, header_item: QListWidgetItem):
         key = header_item.data(Qt.ItemDataRole.UserRole)
         if key in self._collapsed_batches:
@@ -904,6 +922,18 @@ class HistoryWidget(QListWidget):
             # argument, which would silently turn the confirmation prompt off
             menu.addAction(_("Discard Image") + "\tDel", lambda: self._discard_image())
             menu.addSeparator()
+            grid_action = ensure(
+                menu.addAction(_("Create Grid from Selection"), self._grid_from_selection)
+            )
+            grid_action.setToolTip(
+                _(
+                    "Open the selected images as a labelled grid in a new document, also saved to the grid folder"
+                )
+            )
+            if len(self.selectedItems()) < 2:
+                grid_action.setEnabled(False)
+                grid_action.setToolTip(_("Select at least two images (Ctrl/Shift+Click)"))
+            menu.setToolTipsVisible(True)
             menu.addAction(_("Toggle Selection") + "\tSpace", self._toggle_selection)
             menu.addAction(_("Clear History"), self._clear_all)
             menu.exec(self.mapToGlobal(pos))

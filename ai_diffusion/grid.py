@@ -11,6 +11,7 @@ from PyQt5.QtCore import QObject, QRect, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter
 
 from .image import Extent, Image
+from .localization import translate as _
 from .model.jobs import Job, JobKind, JobQueue, JobState
 from .settings import settings
 from .text import sequential_groups, strip_prompt_comments
@@ -57,9 +58,17 @@ def build_grid(entries: list[tuple[str, Image]]) -> Image:
         x, y = (i % cols) * cell_w, (i // cols) * (cell_h + label_h)
         text = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, cell_w - 8)
         painter.drawText(QRect(x, y, cell_w, label_h), Qt.AlignmentFlag.AlignCenter, text)
-        painter.drawImage(QRect(x, y + label_h, cell_w, cell_h), image._qimage)
+        painter.drawImage(_fit(image.extent, QRect(x, y + label_h, cell_w, cell_h)), image._qimage)
     painter.end()
     return grid
+
+
+def _fit(extent: Extent, cell: QRect):
+    """The largest rect of the image's aspect ratio centered in the cell - a hand-picked
+    selection can mix sizes, which would otherwise be stretched to the first one's."""
+    scale = min(cell.width() / extent.width, cell.height() / extent.height)
+    w, h = max(1, round(extent.width * scale)), max(1, round(extent.height * scale))
+    return QRect(cell.x() + (cell.width() - w) // 2, cell.y() + (cell.height() - h) // 2, w, h)
 
 
 def _axis_label(option: str):
@@ -175,12 +184,30 @@ def batch_grid(jobs: list[Job]) -> tuple[Image, str] | None:
         images += [(job, i) for i in range(count)]
     if len(images) < 2:
         return None
+    return build_grid(_labelled(images)), f"[Grid] {name}"
+
+
+def _labelled(images: list[tuple[Job, int]]):
     labels = variant_labels([_job_prompt(j) for j, _ in images], [j.params.seed for j, _ in images])
     entries = []
     for label, (job, i) in zip(labels, images):
         suffix = f" #{i + 1}" if len(job.results) > 1 and not job.params.is_layered else ""
         entries.append((label + suffix, job.results[i]))
-    return build_grid(entries), f"[Grid] {name}"
+    return entries
+
+
+def selection_grid(images: list[tuple[Job, int]]) -> tuple[Image, str] | None:
+    """A grid of images picked by hand from the history, in the order given, labelled
+    by what sets each apart. They may come from different batches and differ in size."""
+    images = [(j, i) for j, i in images if i < len(j.results)]
+    if len(images) < 2:
+        return None
+    prompts = {j.params.metadata.get("prompt", j.params.name) for j, _ in images}
+    if len(prompts) == 1:
+        name = trim_text(next(iter(prompts)), 200)
+    else:
+        name = _("Selection ({count} images)").format(count=len(images))
+    return build_grid(_labelled(images)), f"[Grid] {name}"
 
 
 def save_grid(image: Image):
