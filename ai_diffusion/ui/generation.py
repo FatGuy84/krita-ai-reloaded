@@ -49,6 +49,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from .. import prompt_stages
 from ..backend.api import InpaintContext, SegmentMode
 from ..backend.resources import Arch
 from ..backend.workflow import FillMode, InpaintMode
@@ -357,6 +358,10 @@ class HistoryWidget(QListWidget):
             strings.append(_("Size") + f": {size.width} × {size.height} px")
         if stored_bytes is not None:
             strings.append(_("File Size (in document)") + f": {_format_bytes(stored_bytes)}")
+        if stages := _history_stages(params):
+            steps = params.metadata.get("steps", 0)
+            text = prompt_stages.summary(stages, steps if isinstance(steps, int) else 0)
+            strings.append(wrap_text(_("Prompt Stages") + f": {text}", 80, subsequent_indent=" "))
         if isinstance(dlss5 := params.metadata.get("dlss5"), dict):
             parts = [str(dlss5.get("area", "")).capitalize(), str(dlss5.get("style", ""))]
             for key, label in (("intensity", _("intensity")), ("tone", _("tone")),
@@ -949,6 +954,10 @@ class HistoryWidget(QListWidget):
             active.positive = _history_prompt(job.params, "prompt", evaluated)
             if isinstance(active, RootRegion):
                 active.negative = _history_prompt(job.params, "negative_prompt", evaluated)
+                # An image made without stages turns them off, but keeps the ones set up
+                if stages := _history_stages(job.params):
+                    active.stages = prompt_stages.to_data(stages)
+                active.stages_enabled = len(stages) > 0
             if self._model.workspace is Workspace.custom and self._model.document.is_active:
                 self._model.custom.try_set_params(job.params.metadata)
 
@@ -1979,3 +1988,12 @@ def _history_prompt(params: JobParams, key: str, evaluated: bool):
         if found is not None:
             return found
     return meta.get(key, params.prompt if key == "prompt" else "")
+
+
+def _history_stages(params: JobParams):
+    data = params.metadata.get("prompt_stages")
+    if not isinstance(data, list):
+        return []
+    # stored as {"start", "prompt", "append"}, the prompt as typed
+    items = [{**s, "text": s.get("prompt", "")} for s in data if isinstance(s, dict)]
+    return prompt_stages.parse(items)

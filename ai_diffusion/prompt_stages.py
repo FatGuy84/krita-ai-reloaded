@@ -1,0 +1,81 @@
+"""Prompt stages: prompts which take over from the main prompt part way through sampling.
+
+The main prompt is always the first stage and starts at 0. Further stages are stored as
+plain dicts (persisted with the document and the job history):
+    {"start": float in (0, 1), "text": str, "append": bool}
+"""
+
+from __future__ import annotations
+
+from typing import Any, NamedTuple
+
+max_stages = 6  # including the main prompt
+min_gap = 0.01  # smallest distance between two stage starts
+
+
+class Stage(NamedTuple):
+    start: float
+    text: str
+    append: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start": round(self.start, 4), "text": self.text, "append": self.append}
+
+
+def parse(data: Any) -> list[Stage]:
+    """Read stages from stored data, dropping anything malformed. Sorted by start."""
+    result: list[Stage] = []
+    if not isinstance(data, list):
+        return result
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = float(item.get("start", 0.5))
+        except (TypeError, ValueError):
+            continue
+        start = min(max(start, min_gap), 1.0 - min_gap)
+        result.append(Stage(start, str(item.get("text", "")), bool(item.get("append", True))))
+    result.sort(key=lambda s: s.start)
+    return result[: max_stages - 1]
+
+
+def to_data(stages: list[Stage]) -> list[dict[str, Any]]:
+    return [s.to_dict() for s in sorted(stages, key=lambda s: s.start)]
+
+
+def new_stage_start(stages: list[Stage]) -> float | None:
+    """Where a new stage goes: halfway between the last start and the end."""
+    last = stages[-1].start if stages else 0.0
+    start = (last + 1.0) / 2
+    if 1.0 - start < min_gap or start - last < min_gap:
+        return None
+    return start
+
+
+def clamp_start(starts: list[float], index: int, start: float) -> float:
+    """Keep a stage between its neighbours, so dragging never reorders them."""
+    low = (starts[index - 1] if index > 0 else 0.0) + min_gap
+    high = (starts[index + 1] if index + 1 < len(starts) else 1.0) - min_gap
+    return min(max(start, low), high)
+
+
+def to_step(start: float, steps: int) -> int:
+    return round(start * steps)
+
+
+def skipped(next_start: float, strength: float) -> bool:
+    """True if a stage lies completely in the part of the schedule a refine skips."""
+    return next_start <= 1.0 - strength + 1e-6
+
+
+def summary(stages: list[Stage], steps: int = 0) -> str:
+    """Short description for the history tooltip and image metadata."""
+    parts = []
+    for s in stages:
+        when = f"{round(s.start * 100)}%"
+        if steps:
+            when += f" (step {to_step(s.start, steps)})"
+        mode = "+" if s.append else "="
+        parts.append(f"{when} {mode} {s.text}")
+    return "; ".join(parts)

@@ -588,6 +588,16 @@ def create_img_metadata(params: JobParams):
 
     if strength is not None and strength != 1.0:
         lines[-1] += f", Denoising strength: {strength}"
+    if isinstance(stages := meta.get("prompt_stages"), list) and stages:
+        parts = []
+        for s in stages:
+            if isinstance(s, dict):
+                mode = "+" if s.get("append", True) else "="
+                parts.append(
+                    f"{round(float(s.get('start', 0)) * 100)}% {mode} {s.get('prompt', '')}"
+                )
+        text = "; ".join(parts).replace('"', "'")
+        lines[-1] += f', Prompt stages: "{text}"'
 
     if mode := create_mode_label(params):
         lines[-1] += f", Mode: {mode}"

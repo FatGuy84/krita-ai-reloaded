@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import random
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 from ..files import FileFormat, FileLibrary
@@ -36,6 +36,7 @@ from .api import (
     InpaintMode,
     InpaintParams,
     LoraInput,
+    PromptStage,
     RegionInput,
     SamplingInput,
     SegmentInput,
@@ -426,10 +427,16 @@ class Conditioning:
     regions: list[Region] = field(default_factory=list)
     style_prompt: str = ""
     edit_reference: bool = False
+    # Prompts which replace `positive` part way through sampling: (start, prompt)
+    stages: list[tuple[float, TextPrompt]] = field(default_factory=list)
 
     @staticmethod
     def from_input(i: ConditioningInput, sampling: SamplingInput | None):
         has_negative = sampling and sampling.cfg_scale > 1
+        # Stages apply to the root prompt only, regions keep theirs for all steps
+        stages = (
+            [] if i.regions else [(s.start, TextPrompt(s.positive, i.language)) for s in i.stages]
+        )
         return Conditioning(
             TextPrompt(i.positive, i.language),
             TextPrompt(i.negative, i.language) if has_negative else None,
@@ -437,6 +444,7 @@ class Conditioning:
             [Region.from_input(r, idx, i.language) for idx, r in enumerate(i.regions)],
             i.style,
             i.edit_reference,
+            stages,
         )
 
     def copy(self):
@@ -447,6 +455,7 @@ class Conditioning:
             [r.copy() for r in self.regions],
             self.style_prompt,
             self.edit_reference,
+            list(self.stages),
         )
 
     def downscale(self, original: Extent, target: Extent):
@@ -495,6 +504,8 @@ def encode_prompt(
 
     if len(cond.regions) <= 1 or all(len(r.loras) == 0 for r in cond.regions):
         positive = cond.positive.encode(w, clip, cond.style_prompt, ref_images)
+        if cond.stages and not cond.regions:
+            positive = _encode_prompt_stages(w, cond, clip, positive, ref_images)
         neg_images = ref_images if clip.arch is Arch.krea2 else None
         negative = cond.negative.encode(w, clip, images=neg_images) if cond.negative else positive
         return ConditioningOutput(positive, negative)
@@ -518,6 +529,23 @@ def encode_prompt(
 
     assert positive is not None and negative is not None
     return ConditioningOutput(positive, negative)
+
+
+def _encode_prompt_stages(
+    w: ComfyWorkflow, cond: Conditioning, clip: Clip, first: Output, ref_images: list[Output]
+):
+    # Each stage conditions only its own slice of the schedule. The ranges are fractions
+    # of the full schedule, so a refine which skips the start also skips the early stages.
+    starts = [0.0] + [start for start, _ in cond.stages]
+    ends = starts[1:] + [1.0]
+    encoded = [first] + [p.encode(w, clip, cond.style_prompt, ref_images) for _, p in cond.stages]
+    result: Output | None = None
+    for prompt, start, end in zip(encoded, starts, ends):
+        if end <= start:
+            continue
+        ranged = w.conditioning_step_range(prompt, (start, end))
+        result = ranged if result is None else w.conditioning_combine(result, ranged)
+    return result or first
 
 
 def apply_attention_mask(
@@ -1849,11 +1877,45 @@ def prepare_prompts(
         _add_structured_eval(meta, "prompt", seed, batch_index)
     cond.positive, extra_loras = extract_loras(cond.positive, files.loras)
     cond.positive = replace_layers(cond.positive, ref_layers, layer_replace)
-    cond.positive += _collect_lora_triggers(models.loras, files)
-    if arch.is_flux2 or arch is Arch.krea2:
+    lora_triggers = _collect_lora_triggers(models.loras, files)
+    cond.positive += lora_triggers
+    has_instructions = arch.is_flux2 or arch is Arch.krea2
+    if has_instructions:
         cond.positive = build_instructions(cond, arch, inpaint)
     ref_names = _reference_names(cond)
     cond.positive = replace_reference_names(cond.positive, ref_names, layer_replace)
+
+    if cond.stages and not cond.regions:
+        # Resolve every stage to its full text: each one is evaluated on its own (random
+        # wildcards use a different seed per stage), then joined to the previous stage
+        # if it appends, so the first stage's random picks are identical in all of them.
+        stages: list[PromptStage] = []
+        stages_meta: list[dict[str, Any]] = []
+        previous = cond.positive
+        for index, stage in enumerate(cond.stages, 1):
+            text = strip_prompt_comments(stage.positive)
+            text = eval_wildcards(text, seed + index, batch_index)
+            text, stage_loras = extract_loras(text, files.loras)
+            extra_loras = unique(extra_loras + stage_loras, key=lambda l: l.name)
+            text = replace_layers(text, ref_layers, layer_replace)
+            text = replace_reference_names(text, ref_names, layer_replace)
+            if stage.append:
+                text = ", ".join(t for t in (previous, text) if t)
+            else:
+                text += lora_triggers
+                if has_instructions:
+                    text = build_instructions(replace(cond, positive=text), arch, inpaint)
+            stages.append(PromptStage(stage.start, text, append=False))
+            stages_meta.append({
+                "start": stage.start,
+                "prompt": stage.positive,
+                "append": stage.append,
+            })
+            previous = text
+        cond.stages = stages
+        meta["prompt_stages"] = stages_meta
+    else:
+        cond.stages = []
     if cond.positive == "" and inpaint is InpaintMode.remove_object:
         cond.positive = "background scenery"
     meta["prompt_final"] = cond.positive

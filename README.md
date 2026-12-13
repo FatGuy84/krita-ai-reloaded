@@ -240,6 +240,36 @@ On edit models an `@name` that matches neither a reference nor a layer is left a
 warning, and `a@b.com`-style text is never touched. Wildcards and
 `<lora:...>` tags are unaffected.
 
+### Prompt stages
+
+The **Stages** button in the prompt toolbar switches to a different prompt part
+way through sampling. Early steps settle the composition, late ones only
+details, so for example a portrait can be laid out from a plain prompt and get
+"wet wool, film grain" only for the last quarter of the steps.
+
+The prompt field is stage 1, starting at the first step. Each further stage has
+its own prompt (with autocomplete, wildcards and `<lora:...>` tags) and a start
+point. Drag the lines in the timeline bar to move it, which snaps to whole
+sampler steps. A stage either **appends** its text to the previous stage's
+prompt (the default) or **replaces** it. Up to six stages are allowed.
+
+* With a Strength below 100% the first part of the schedule is skipped. The
+  bar hatches that part, and a stage which lies completely inside it is marked
+  as having no effect.
+* Random wildcards in a stage are evaluated on their own, so the main prompt's
+  picks stay the same in every stage. Sequential `[[a|b]]` groups follow the
+  batch index like everywhere else. A `<lora:...>` tag in a stage applies to
+  the whole generation, because a LoRA cannot be switched off half way through.
+* Stages apply to the root prompt only while the document has no regions. The
+  Live workspace ignores them.
+* History keeps the stages: the tooltip lists them, *Apply prompt* restores
+  them, and the image metadata gets a `Prompt stages:` entry.
+
+Under the hood each stage is encoded separately, restricted to its slice of
+the schedule with `ConditioningSetTimestepRange`, and the slices are combined
+with `ConditioningCombine`. The ranges are fractions of the noise schedule
+rather than step counts, so the step numbers shown are a close guide, not exact.
+
 ### Prompt AI
 
 An **AI** button next to the prompt rewrites it with a local language model

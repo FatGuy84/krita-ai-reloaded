@@ -107,6 +107,15 @@ class RegionInput:
 
 
 @dataclass
+class PromptStage:
+    """A prompt which takes over from the previous one part way through sampling."""
+
+    start: float  # fraction of the sampling schedule, 0 = first step
+    positive: str
+    append: bool = True  # add to the previous stage's prompt instead of replacing it
+
+
+@dataclass
 class ConditioningInput:
     positive: str
     negative: str = ""
@@ -115,6 +124,7 @@ class ConditioningInput:
     regions: list[RegionInput] = field(default_factory=list)
     language: str = ""
     edit_reference: bool = False  # use input image as conditioning reference
+    stages: list[PromptStage] = field(default_factory=list)  # follow `positive`, which starts at 0
 
 
 class InpaintMode(Enum):

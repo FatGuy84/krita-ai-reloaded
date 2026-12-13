@@ -4,9 +4,9 @@ from enum import Enum
 
 from PyQt5.QtCore import QMetaObject, QObject, QUuid, pyqtSignal
 
-from .. import eventloop
+from .. import eventloop, prompt_stages
 from ..backend import workflow
-from ..backend.api import ConditioningInput, RegionInput
+from ..backend.api import ConditioningInput, PromptStage, RegionInput
 from ..backend.client import Client
 from ..document import Layer, LayerType
 from ..image import Bounds, Extent, Image
@@ -158,10 +158,16 @@ class RootRegion(QObject, ObservableProperties):
     negative = Property("", persist=True)
     negative_enabled = Property(True)
     negative_enabled_live = Property(True)
+    # Prompt stages: `positive` is the first stage, these take over later in sampling.
+    # Each is a dict {"start": float 0..1, "text": str, "append": bool}, sorted by start.
+    stages_enabled = Property(False, persist=True)
+    stages = Property([], persist=True)
     control: ControlLayerList
 
     positive_changed = pyqtSignal(str)
     negative_changed = pyqtSignal(str)
+    stages_enabled_changed = pyqtSignal(bool)
+    stages_changed = pyqtSignal(list)
     negative_enabled_changed = pyqtSignal(bool)
     negative_enabled_live_changed = pyqtSignal(bool)
     active_changed = pyqtSignal(Region)
@@ -403,6 +409,7 @@ def process_regions(
     parent_layer: Layer | None = None,
     min_coverage=0.02,
     time: int | None = None,
+    with_stages=False,
 ):
     parent_region = None
     if parent_layer and not parent_layer.is_root:
@@ -420,6 +427,16 @@ def process_regions(
         negative=root.negative,
         control=control,
     )
+    if with_stages and root.stages_enabled:
+        # A replacing stage is a new root prompt, so it is merged with the parent the same way
+        result.stages = [
+            PromptStage(
+                s.start,
+                s.text if s.append else workflow.merge_prompt(parent_prompt, s.text),
+                s.append,
+            )
+            for s in prompt_stages.parse(root.stages)
+        ]
 
     # Collect layers with linked regions. Optionally restrict to to child layers of a region.
     if parent_layer is not None:

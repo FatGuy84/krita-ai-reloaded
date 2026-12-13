@@ -39,7 +39,7 @@ from ..backend.ollama import EnhanceTask
 from ..document import LayerType
 from ..image import Bounds, Extent, Image
 from ..localization import translate as _
-from ..model.properties import Binding, bind
+from ..model.properties import Binding, bind, bind_toggle
 from ..model.region import Region, RegionLink, RootRegion, translate_prompt
 from ..model.root import root
 from ..text import char16_index_to_str_index, format_option_group, str_index_to_char16_index
@@ -49,6 +49,7 @@ from . import theme
 from .control import ControlListWidget
 from .lora_picker import LoraPickerDialog
 from .lora_strength import LoraStrengthPopup
+from .prompt_stages import PromptStagesWidget
 from .settings import settings
 from .widget import TextPromptWidget
 
@@ -275,6 +276,18 @@ class ActiveRegionWidget(QFrame):
         self._enhance_started = 0.0
         self._update_enhance_tooltip()
 
+        self._stages_button = QToolButton(self)
+        self._stages_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._stages_button.setIcon(theme.icon("prompt-stages"))
+        self._stages_button.setText(_("Stages"))
+        self._stages_button.setToolTip(
+            _("Prompt stages: switch to a different prompt part way through the sampling steps")
+        )
+        self._stages_button.setCheckable(True)
+        self._stages_button.setAutoRaise(True)
+        self.stages = PromptStagesWidget(self)
+        self.stages.setVisible(False)
+
         self._enhance_progress = QLabel(self)
         self._enhance_progress.setVisible(False)
         self._enhance_progress.setStyleSheet(f"font-style: italic; color: {theme.grey};")
@@ -295,6 +308,7 @@ class ActiveRegionWidget(QFrame):
         buttons_layout.addWidget(self._recipe_browse_button)
         buttons_layout.addWidget(self._lora_browse_button)
         buttons_layout.addWidget(self._enhance_button)
+        buttons_layout.addWidget(self._stages_button)
         buttons_layout.addStretch(1)
 
         prompt_tools_layout = QVBoxLayout()
@@ -317,6 +331,7 @@ class ActiveRegionWidget(QFrame):
             layout.addWidget(self._header)
             layout.addLayout(prompt_tools_layout)
             layout.addWidget(self.positive)
+        layout.addWidget(self.stages)
         layout.addWidget(self.negative)
         layout.addWidget(self._no_region)
         self.setLayout(layout)
@@ -370,6 +385,8 @@ class ActiveRegionWidget(QFrame):
             self._bindings = [
                 bind(region, "positive", self.positive, "text"),
                 bind(region, "negative", self.negative, "text"),
+                bind_toggle(region, "stages_enabled", self._stages_button),
+                region.stages_enabled_changed.connect(self._update_stages_visibility),
             ]
             if self.is_slim:
                 evt = region.negative_enabled_live_changed
@@ -407,6 +424,15 @@ class ActiveRegionWidget(QFrame):
         self._remove_button.setVisible(not is_root_region)
         self.positive.setVisible(region is not None)
         self._no_region.setVisible(region is None)
+        self._update_stages_visibility()
+
+    def _update_stages_visibility(self, *_args):
+        # Stages belong to the root prompt of the generate workspace, not to regions or Live
+        is_root = isinstance(self._region, RootRegion)
+        self._stages_button.setVisible(is_root and not self.is_slim)
+        show = is_root and not self.is_slim and self._root.stages_enabled
+        self.stages.root = self._root if show else None
+        self.stages.setVisible(show)
 
     def focus(self):
         if not (self.positive.has_focus or self.negative.has_focus):
@@ -504,6 +530,7 @@ class ActiveRegionWidget(QFrame):
             return
         self._is_slim = value
         self._update_prompt_widgets()
+        self._update_stages_visibility()
 
     @property
     def has_negative(self):

@@ -359,7 +359,9 @@ class DocumentModel(QObject, ObservableProperties):
             inpaint_mode = self.resolve_inpaint_mode()
 
         if not dryrun:
-            conditioning, job_regions = process_regions(regions, bounds, region_layer)
+            conditioning, job_regions = process_regions(
+                regions, bounds, region_layer, with_stages=True
+            )
             conditioning.language = self.prompt_translation_language
         else:
             conditioning, job_regions = ConditioningInput("", ""), []
