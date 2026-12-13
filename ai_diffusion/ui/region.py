@@ -323,6 +323,7 @@ class ActiveRegionWidget(QFrame):
         if header is PromptHeader.icon:
             self._header.setVisible(False)
             layout.addLayout(prompt_tools_layout)
+            layout.addWidget(self.stages)
             positive_layout = QHBoxLayout()
             positive_layout.addWidget(self._header_icon, alignment=Qt.AlignmentFlag.AlignTop)
             positive_layout.addWidget(self.positive, 1)
@@ -330,8 +331,8 @@ class ActiveRegionWidget(QFrame):
         else:
             layout.addWidget(self._header)
             layout.addLayout(prompt_tools_layout)
+            layout.addWidget(self.stages)  # above the prompt fields, which show its stage
             layout.addWidget(self.positive)
-        layout.addWidget(self.stages)
         layout.addWidget(self.negative)
         layout.addWidget(self._no_region)
         self.setLayout(layout)

@@ -30,6 +30,9 @@ from . import theme
 
 _colors_dark = ["#4a4580", "#1f5f4e", "#7a3d26", "#713550", "#3d5a80", "#6b5a1f"]
 _colors_light = ["#d9d6f7", "#c3ead9", "#f6d3c4", "#f5cfdd", "#cfe0f3", "#efe0b0"]
+# Same hues with strong contrast to the fills, for the outline of the selected stage
+_outline_dark = ["#afa9ec", "#5dcaa5", "#f0997b", "#ed93b1", "#85b7eb", "#ef9f27"]
+_outline_light = ["#534ab7", "#0f6e56", "#993c1d", "#993556", "#185fa5", "#854f0b"]
 
 # Where a change of prompt mostly shows: the first steps settle the layout, the last ones
 # only refine texture. Rough guide, it depends on the model and the scheduler.
@@ -38,6 +41,11 @@ _zones = [(0.0, _("Composition")), (0.3, _("Shapes")), (0.7, _("Details"))]
 
 def stage_color(index: int):
     colors = _colors_dark if theme.is_dark else _colors_light
+    return QColor(colors[index % len(colors)])
+
+
+def stage_outline_color(index: int):
+    colors = _outline_dark if theme.is_dark else _outline_light
     return QColor(colors[index % len(colors)])
 
 
@@ -152,8 +160,8 @@ class StageTimeline(QWidget):
         painter.setPen(QPen(QColor(theme.line_base), 1))
         painter.drawRect(bar)
         if 0 <= self._active < len(segments):  # the stage the prompt fields show
-            painter.setPen(QPen(text_color, 2))
-            painter.drawRect(segments[self._active].adjusted(1, 1, -1, -1))
+            painter.setPen(QPen(stage_outline_color(self._active), 3))
+            painter.drawRect(segments[self._active].adjusted(1.5, 1.5, -1.5, -1.5))
 
         for i, start in enumerate(self._starts):
             x = self._x(start)
@@ -252,6 +260,7 @@ class PromptStagesWidget(QWidget):
 
         self._when = QLabel(self)
         self._when.setStyleSheet(f"color: {theme.grey};")
+        self._when.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         self._positive_label = QLabel(_("Prompt") + ":", self)
         self._positive_mode = QComboBox(self)
@@ -274,6 +283,11 @@ class PromptStagesWidget(QWidget):
             )
         )
         self._negative_mode.activated.connect(self._set_negative_mode)
+        for combo in (self._positive_mode, self._negative_mode):  # may shrink in a narrow docker
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(4)
 
         self._remove_button = QToolButton(self)
         self._remove_button.setIcon(theme.icon("remove"))
@@ -292,25 +306,32 @@ class PromptStagesWidget(QWidget):
         self._warning.setStyleSheet(f"color: {theme.yellow}; font-style: italic;")
         self._warning.setVisible(False)
 
-        controls = QHBoxLayout()
-        controls.setContentsMargins(0, 0, 0, 0)
-        controls.setSpacing(4)
-        controls.addWidget(self._badge)
-        controls.addWidget(self._when)
-        controls.addSpacing(6)
-        controls.addWidget(self._positive_label)
-        controls.addWidget(self._positive_mode)
-        controls.addWidget(self._negative_label)
-        controls.addWidget(self._negative_mode)
-        controls.addStretch(1)
-        controls.addWidget(self._remove_button)
-        controls.addWidget(self._add_button)
+        # Two short rows rather than one long one, the docker is often narrow
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(4)
+        header.addWidget(self._badge)
+        header.addWidget(self._when, 1)
+        header.addStretch()  # keeps the buttons right while stage 1 hides the label
+        header.addWidget(self._remove_button)
+        header.addWidget(self._add_button)
+
+        self._modes = QWidget(self)
+        modes = QHBoxLayout(self._modes)
+        modes.setContentsMargins(0, 0, 0, 0)
+        modes.setSpacing(4)
+        modes.addWidget(self._positive_label)
+        modes.addWidget(self._positive_mode, 1)
+        modes.addSpacing(6)
+        modes.addWidget(self._negative_label)
+        modes.addWidget(self._negative_mode, 1)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(2)
         layout.addWidget(self._timeline)
-        layout.addLayout(controls)
+        layout.addLayout(header)
+        layout.addWidget(self._modes)
         layout.addWidget(self._warning)
 
     @property
@@ -339,15 +360,15 @@ class PromptStagesWidget(QWidget):
 
     @property
     def _active(self):
-        return self._root.active_stage if self._root else 0
+        return self._root.active_stage if self._root is not None else 0
 
     @property
     def _steps(self):
-        return self._root._model.style.sampler_steps if self._root else 0
+        return self._root._model.style.sampler_steps if self._root is not None else 0
 
     @property
     def _skip(self):
-        return max(0.0, 1.0 - self._root._model.strength) if self._root else 0.0
+        return max(0.0, 1.0 - self._root._model.strength) if self._root is not None else 0.0
 
     def _update(self, *_args):
         if self._root is None:
@@ -364,11 +385,10 @@ class PromptStagesWidget(QWidget):
         self._badge.setText(f" {active + 1} ")
         self._badge.setStyleSheet(
             f"background-color: {stage_color(active).name()}; border-radius: 3px; font-weight: bold;"
+            f" border: 1px solid {stage_outline_color(active).name()};"
         )
         stage = self._stages[active - 1] if 0 < active <= len(self._stages) else None
-        if stage is None:
-            self._when.setText(_("Main prompt, from the first step"))
-        else:
+        if stage is not None:
             when = _("from") + f" {round(stage.start * 100)}%"
             if steps > 0:
                 when = _("from step") + f" {prompt_stages.to_step(stage.start, steps)}/{steps}"
@@ -376,7 +396,8 @@ class PromptStagesWidget(QWidget):
             self._positive_mode.setCurrentIndex(0 if stage.append else 1)
             modes = [m for m, _label in self._negative_modes]
             self._negative_mode.setCurrentIndex(modes.index(stage.negative_mode))
-        for widget in (self._positive_label, self._positive_mode, self._remove_button):
+        # Stage 1 is the main prompt and has no settings of its own
+        for widget in (self._badge, self._when, self._remove_button, self._modes):
             widget.setVisible(stage is not None)
         has_negative = self._root is not None and self._root.negative_enabled
         self._negative_label.setVisible(stage is not None and has_negative)
