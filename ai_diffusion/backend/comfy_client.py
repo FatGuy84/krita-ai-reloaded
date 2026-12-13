@@ -118,6 +118,7 @@ class Progress:
     _node_type = ""
     _dlss5_done = 0
     status = ""
+    step: tuple[int, int] | None = None  # the sampler's current step and its step count
 
     def __init__(self, job_info: JobInfo):
         self._info = job_info
@@ -139,6 +140,7 @@ class Progress:
             data = msg["data"]
             if self._node_type != dlss5_node and "value" in data and "max" in data:
                 self.status = _("Step") + f" {data['value']}/{data['max']}"
+                self.step = (int(data["value"]), int(data["max"]))
 
     def _node_status(self):
         if self._node_type == dlss5_node:
@@ -499,6 +501,7 @@ class ComfyClient(Client):
                             self._active_job.id,
                             progress.value,
                             status=progress.status,
+                            step=progress.step,
                         )
                     else:
                         log.warning(f"Received message {msg} but there is no active job")

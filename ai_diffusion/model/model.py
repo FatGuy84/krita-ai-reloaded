@@ -172,6 +172,9 @@ class DocumentModel(QObject, ObservableProperties):
     progress_kind = Property(ProgressKind.generation)
     progress = Property(0.0)
     progress_status = Property("")  # what the server is working on, eg. "Step 12/30"
+    # Where the sampler of the running generation is in the noise schedule, 0..1, or -1
+    # when no generation runs. Unlike `progress` it ignores loading and decoding.
+    sampling_position = Property(-1.0)
     error = Property(no_error)
 
     workspace_changed = pyqtSignal(Workspace)
@@ -193,6 +196,7 @@ class DocumentModel(QObject, ObservableProperties):
     progress_kind_changed = pyqtSignal(ProgressKind)
     progress_changed = pyqtSignal(float)
     progress_status_changed = pyqtSignal(str)
+    sampling_position_changed = pyqtSignal(float)
     error_changed = pyqtSignal(Error)
     modified = pyqtSignal(QObject, str)
 
@@ -823,11 +827,17 @@ class DocumentModel(QObject, ObservableProperties):
             self.progress = -1
             self.progress_changed.emit(-1)
             self.progress_status = _("Waiting for server")
+            self.sampling_position = -1.0
         elif message.event is ClientEvent.progress:
             self.jobs.notify_started(job)
             self.progress_kind = ProgressKind.generation
             self.progress = message.progress
             self.progress_status = message.status or _("Generating")
+            if message.step and job.kind is JobKind.diffusion:
+                # A refine starts part way into the schedule, its steps cover the rest
+                step, steps = message.step
+                skip = 1.0 - min(max(job.params.strength, 0.0), 1.0)
+                self.sampling_position = skip + (1.0 - skip) * step / max(steps, 1)
         elif message.event is ClientEvent.upload:
             self.jobs.notify_started(job, executing=False)
             self.progress_kind = ProgressKind.upload
@@ -864,6 +874,7 @@ class DocumentModel(QObject, ObservableProperties):
         if job.kind is JobKind.upscaling:
             self.upscale.set_in_progress(False)
         self.progress_status = ""
+        self.sampling_position = -1.0
         had_preview = self._preview_job_id == job.id
         self._preview_job_id = None
 

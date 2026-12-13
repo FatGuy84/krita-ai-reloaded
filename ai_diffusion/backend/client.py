@@ -81,6 +81,7 @@ class ClientMessage(NamedTuple):
     result: ClientOutput | None = None
     error: str | None = None
     status: str = ""  # what the server is doing right now, for display (progress events)
+    step: tuple[int, int] | None = None  # sampler step and step count (progress events)
 
 
 class User(QObject, ObservableProperties):

@@ -67,6 +67,7 @@ class StageTimeline(QWidget):
         self._steps = 0
         self._skip = 0.0
         self._active = 0
+        self._progress = -1.0  # sampler position of the running generation, -1 if none
         self._drag: int | None = None
         self._hover: int | None = None
 
@@ -88,6 +89,11 @@ class StageTimeline(QWidget):
         self._skip = skip
         self._active = active
         self.update()
+
+    def set_progress(self, position: float):
+        if position != self._progress:
+            self._progress = position
+            self.update()
 
     @property
     def is_dragging(self):
@@ -162,6 +168,14 @@ class StageTimeline(QWidget):
         if 0 <= self._active < len(segments):  # the stage the prompt fields show
             painter.setPen(QPen(stage_outline_color(self._active), 3))
             painter.drawRect(segments[self._active].adjusted(1.5, 1.5, -1.5, -1.5))
+
+        if self._progress >= 0:  # the part of the schedule the sampler has done
+            x = self._x(min(self._progress, 1.0))
+            highlight = self.palette().highlight().color()
+            done = QRectF(bar.left(), bar.bottom() - 4, x - bar.left(), 4)
+            painter.fillRect(done, highlight)
+            painter.setPen(QPen(highlight, 2))
+            painter.drawLine(int(x), int(bar.top()), int(x), int(bar.bottom()))
 
         for i, start in enumerate(self._starts):
             x = self._x(start)
@@ -354,7 +368,9 @@ class PromptStagesWidget(QWidget):
                 root.removed.connect(self._update),
                 model.style_changed.connect(self._update),
                 model.strength_changed.connect(self._update),
+                model.sampling_position_changed.connect(self._timeline.set_progress),
             ]
+            self._timeline.set_progress(model.sampling_position)
             self._update()
 
     @property
