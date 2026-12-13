@@ -10,12 +10,15 @@ from pathlib import Path
 from PyQt5.QtCore import QEvent, QObject, Qt, QTimer, QUrl
 from PyQt5.QtGui import QCursor, QGuiApplication, QPixmap, QTextCursor
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
     QScrollArea,
     QSlider,
@@ -29,6 +32,7 @@ from PyQt5.QtWidgets import (
 from .. import eventloop
 from ..backend.lora_manager import fetch_preview_bytes, load_cached_loras
 from ..localization import translate as _
+from ..lora_groups import clean_name, group_exists, group_names, load_group, save_group
 from ..model.root import root
 from ..settings import settings
 from ..text import (
@@ -41,6 +45,7 @@ from ..text import (
     str_index_to_char16_index,
 )
 from ..util import ensure, trim_text
+from ..wildcards import WildcardLibrary
 from . import theme
 from .lora_picker import _extract_video_frame, _is_video_url
 
@@ -258,10 +263,28 @@ class LoraStrengthPopup(QMenu):
         self._container_layout.addWidget(self._scroll)
         self._content: QWidget | None = None
         self._last_edited: int | None = None  # dragging one slider is one undo step
+        self._unchecked: set[int] = set()  # rows left out of "save as group"
+        self._row_count = 0
         action = QWidgetAction(self)
         action.setDefaultWidget(self._container)
         self.addAction(action)
-        self.aboutToShow.connect(self._rebuild)
+        self.addSeparator()
+        self.setToolTipsVisible(True)
+        self._save_group_action = ensure(
+            self.addAction(theme.icon("save"), _("Save Checked LoRAs as Group…"))
+        )
+        self._save_group_action.setToolTip(
+            _("Save the checked LoRAs with their strengths and trigger words under a name")
+        )
+        self._save_group_action.triggered.connect(self._save_group)
+        self._groups_menu = ensure(self.addMenu(_("Insert LoRA Group")))
+        self._groups_menu.setToolTipsVisible(True)
+        self._groups_menu.aboutToShow.connect(self._fill_groups_menu)
+        self.aboutToShow.connect(self._show)
+
+    def _show(self):
+        self._unchecked.clear()
+        self._rebuild()
 
     def _rebuild(self):
         self._last_edited = None
@@ -274,7 +297,7 @@ class LoraStrengthPopup(QMenu):
         content.setAutoFillBackground(False)
         layout = QGridLayout(content)
         layout.setContentsMargins(8, 6, 8, 6)
-        layout.setColumnMinimumWidth(1, 160)
+        layout.setColumnMinimumWidth(2, 160)
         text = self._prompt.toPlainText()
         matches = list(pattern_lora.finditer(text))
         triggers, previews = _known_loras() if matches else ({}, {})
@@ -285,6 +308,9 @@ class LoraStrengthPopup(QMenu):
         for index, match in enumerate(matches):
             key = lora_key(match[1])
             self._add_row(layout, index, match, text, triggers.get(key, []), previews.get(key))
+        self._row_count = len(matches)
+        self._unchecked = {i for i in self._unchecked if i < len(matches)}
+        self._update_save_action()
         self._scroll.setWidget(content)
         self._content = content
         self._fit_to_screen()
@@ -313,20 +339,26 @@ class LoraStrengthPopup(QMenu):
         parent = layout.parentWidget()
         row = 2 * index  # the row below holds the trigger groups
         close = lora_block_end(text, match)
+        check = QCheckBox(parent)
+        check.setChecked(index not in self._unchecked)
+        check.setToolTip(_("Include in a saved LoRA group"))
+        check.toggled.connect(lambda on: self._set_checked(index, on))
+        layout.addWidget(check, row, 0)
+
         name = QLabel(trim_text(Path(match[1].replace("\\", "/")).stem, 40), parent)
         tip = match[0] if close is None else text[match.start() : close] + lora_end
         if preview:
             _PreviewTooltip(name, tip, preview)
         else:
             name.setToolTip(tip)
-        layout.addWidget(name, row, 0)
+        layout.addWidget(name, row, 1)
 
         remove = QToolButton(parent)
         remove.setIcon(theme.icon("remove"))
         remove.setAutoRaise(True)
         remove.setToolTip(_("Remove this LoRA and its trigger words from the prompt"))
         remove.clicked.connect(lambda: self._edit(remove_lora, index))
-        layout.addWidget(remove, row, 4)
+        layout.addWidget(remove, row, 5)
 
         if settings.lora_trigger_blocks and close is None:
             wrap = QToolButton(parent)
@@ -341,7 +373,7 @@ class LoraStrengthPopup(QMenu):
                 + _("Its trigger words found in the prompt move into the block")
             )
             wrap.clicked.connect(lambda: self._edit(wrap_lora, index, groups))
-            layout.addWidget(wrap, row, 3)
+            layout.addWidget(wrap, row, 4)
         if groups:
             content = text if close is None else text[match.end() : close]
             self._add_trigger_chips(layout, row + 1, index, content, groups, close is None)
@@ -351,7 +383,7 @@ class LoraStrengthPopup(QMenu):
             fixed = QLabel(match[2], parent)
             fixed.setToolTip(_("Strength is a wildcard, edit it in the prompt"))
             fixed.setStyleSheet(f"color: {theme.grey};")
-            layout.addWidget(fixed, row, 1, 1, 2)
+            layout.addWidget(fixed, row, 2, 1, 2)
             return
 
         slider = QSlider(Qt.Orientation.Horizontal, parent)
@@ -368,8 +400,8 @@ class LoraStrengthPopup(QMenu):
         slider.valueChanged.connect(lambda v: spin.setValue(v / _slider_scale))
         spin.valueChanged.connect(lambda v: slider.setValue(round(v * _slider_scale)))
         spin.valueChanged.connect(lambda v: self._set_strength(index, v))
-        layout.addWidget(slider, row, 1)
-        layout.addWidget(spin, row, 2)
+        layout.addWidget(slider, row, 2)
+        layout.addWidget(spin, row, 3)
 
     def _add_trigger_chips(
         self,
@@ -415,7 +447,7 @@ class LoraStrengthPopup(QMenu):
         row_layout = QHBoxLayout()
         row_layout.addWidget(chips)
         row_layout.addStretch()
-        layout.addLayout(row_layout, row, 0, 1, 5)
+        layout.addLayout(row_layout, row, 1, 1, 5)
 
     def _apply(self, new_text: str, key: int | None = None):
         """Writes the change into the prompt as one undo step, replacing only the part that
@@ -452,3 +484,74 @@ class LoraStrengthPopup(QMenu):
             self._apply(new_text)
         self._rebuild()
         self.adjustSize()
+
+    # ── LoRA groups ──
+
+    def _set_checked(self, index: int, checked: bool):
+        if checked:
+            self._unchecked.discard(index)
+        else:
+            self._unchecked.add(index)
+        self._update_save_action()
+
+    def _update_save_action(self):
+        self._save_group_action.setEnabled(self._row_count > len(self._unchecked))
+
+    def _checked_group_text(self) -> str:
+        """The checked LoRAs as they stand in the prompt: tag with strength, and the
+        trigger block, or for a LoRA without one, its trigger groups found in the prompt."""
+        text = self._prompt.toPlainText()
+        matches = list(pattern_lora.finditer(text))
+        triggers = _known_loras()[0] if matches else {}
+        entries = []
+        for index, match in enumerate(matches):
+            if index in self._unchecked:
+                continue
+            if (close := lora_block_end(text, match)) is not None:
+                entries.append(text[match.start() : close].rstrip(" ,") + lora_end)
+                continue
+            groups = triggers.get(lora_key(match[1]), [])
+            active = [g for g in groups if has_trigger_group(text, g)]
+            entries.append(" ".join([match[0], ", ".join(active)]).strip())
+        return ", ".join(entries)
+
+    def _save_group(self):
+        group = self._checked_group_text()
+        if not group:
+            return
+        parent = self._prompt
+        name, ok = QInputDialog.getText(parent, _("Save LoRA Group"), _("Group name:"))
+        if not ok or not clean_name(name):
+            return
+        if group_exists(name):
+            answer = QMessageBox.question(
+                parent,
+                _("Save LoRA Group"),
+                _("A group named '{name}' exists already. Replace it?").format(
+                    name=clean_name(name)
+                ),
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        if not save_group(name, group):
+            QMessageBox.warning(parent, _("Save LoRA Group"), _("Could not save the group."))
+
+    def _fill_groups_menu(self):
+        menu = self._groups_menu
+        menu.clear()
+        WildcardLibrary.instance().reload()  # the LoRA browser or an editor may have changed it
+        names = group_names()
+        if not names:
+            empty = ensure(menu.addAction(_("No LoRA groups saved yet")))
+            empty.setEnabled(False)
+            return
+        for name in names:
+            action = ensure(menu.addAction(name))
+            action.setToolTip(load_group(name) or "")
+            action.triggered.connect(lambda _checked, n=name: self._insert_group(n))
+
+    def _insert_group(self, name: str):
+        if not (group := load_group(name)):
+            return
+        text = self._prompt.toPlainText()
+        self._apply(text.rstrip() + ("\n" if text.strip() else "") + group)

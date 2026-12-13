@@ -243,6 +243,7 @@ class LoraBrowser(QWidget):
     """The local LoRA library - one tab of LoraPickerDialog."""
 
     lora_selected = pyqtSignal(str, float)  # name, strength
+    save_group_requested = pyqtSignal()
 
     def __init__(self, current_arch: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -429,6 +430,16 @@ class LoraBrowser(QWidget):
         self._save_wildcard_btn.setVisible(False)
         self._save_wildcard_btn.clicked.connect(self._save_selection_as_wildcard)
 
+        self._save_group_btn = QPushButton(_("Save as Group…"), self)
+        self._save_group_btn.setToolTip(
+            _(
+                "Save the selected LoRAs as a LoRA group, to add them together later."
+                " Set each one's strength in the Groups tab."
+            )
+        )
+        self._save_group_btn.setEnabled(False)
+        self._save_group_btn.clicked.connect(self.save_group_requested.emit)
+
         bottom_layout = QHBoxLayout()
         bottom_layout.addWidget(self._selected_label, 1)
         bottom_layout.addWidget(strength_label)
@@ -441,6 +452,7 @@ class LoraBrowser(QWidget):
         bottom_layout.addWidget(self._add_btn)
         bottom_layout.addWidget(self._copy_btn)
         bottom_layout.addWidget(self._save_wildcard_btn)
+        bottom_layout.addWidget(self._save_group_btn)
 
         # ── status ──
         self._status = QLabel(_("Loading…"), self)
@@ -870,6 +882,7 @@ class LoraBrowser(QWidget):
             self._add_btn.setEnabled(False)
             self._trigger_combo.clear()
         self._copy_btn.setEnabled(len(items) > 0)
+        self._save_group_btn.setEnabled(len(items) > 0)
 
     def _update_trigger_combo_enabled(self):
         enabled = self._include_triggers.isChecked() and self._trigger_combo.count() > 0
@@ -943,6 +956,9 @@ class LoraBrowser(QWidget):
             clipboard.setText(addition)
             self._status.setText(_("Copied to clipboard"))
 
+    def selected_entries(self) -> list[str]:
+        return self._multi_lora_entries(self._grid.selectedItems())
+
     def _multi_lora_entries(self, items: list[QListWidgetItem]) -> list[str]:
         """One line per selected LoRA: its tag plus trigger words per the current mode."""
         strength = self._strength.value()
@@ -982,6 +998,7 @@ class LoraPickerDialog(QDialog):
     def __init__(self, current_arch: str, parent: QWidget | None = None):
         super().__init__(parent)
         from .civitai_picker import CivitaiBrowser  # imported here: it imports from us
+        from .lora_group_browser import LoraGroupBrowser
 
         self.setWindowTitle(_("LoRA Browser"))
         self.setMinimumSize(640, 480)
@@ -992,10 +1009,14 @@ class LoraPickerDialog(QDialog):
 
         self.library = LoraBrowser(current_arch, self)
         self.civitai = CivitaiBrowser("lora", current_arch, self)
+        self.groups = LoraGroupBrowser(self.library, self)
 
         self._tabs = QTabWidget(self)
         self._tabs.addTab(self.library, _("Library"))
+        self._tabs.addTab(self.groups, _("Groups"))
         self._tabs.addTab(self.civitai, _("CivitAI"))
+        self._tabs.currentChanged.connect(self._tab_changed)
+        self.library.save_group_requested.connect(self._save_group)
 
         close_btn = QPushButton(_("Close"), self)
         close_btn.clicked.connect(self.close)  # type: ignore (slot returns bool)
@@ -1007,6 +1028,14 @@ class LoraPickerDialog(QDialog):
         layout.addWidget(self._tabs, 1)
         layout.addLayout(bottom)
         self.setLayout(layout)
+
+    def _tab_changed(self):
+        if self._tabs.currentWidget() is self.groups:
+            self.groups.reload()  # the prompt's LoRA menu may have saved one meanwhile
+
+    def _save_group(self):
+        if self.groups.new_from_library():
+            self._tabs.setCurrentWidget(self.groups)
 
     def closeEvent(self, a0):
         self.library.shutdown()

@@ -58,7 +58,7 @@ or [GitHub Sponsors](https://github.com/sponsors/FatGuy84) — and please consid
 | --- | --- | --- |
 | **LoRA, Recipe, Style, Checkpoint and Wildcard pickers** with live search, previews and favorites | **Sequential `[[a\|b]]` wildcards**, Cartesian batches, up to 1000 per run, Loop Generate | **History** with search, favorites, 1–5 star ratings and filters, plus Save to Eagle |
 | **CivitAI and AnimaDex browsers** — search and download without leaving Krita | **XY grid** and **Create Grid**: every combination or any batch as one labelled grid | **AI Select** — select by text, select subject, remove background |
-| **LoRA strength sliders**, trigger words kept with their LoRA | **Local prompt tools** via Ollama: enhance, batch prompts, generate wildcard files | **Faster startup** through disk-cached model lists, and DLSS5 Enhance on results, canvas or selection — tiled for any size |
+| **LoRA strength sliders**, trigger words kept with their LoRA, **LoRA groups** with their own strengths | **Local prompt tools** via Ollama: enhance, batch prompts, generate wildcard files | **Faster startup** through disk-cached model lists, and DLSS5 Enhance on results, canvas or selection — tiled for any size |
 
 <br>
 
@@ -390,6 +390,23 @@ with one click. A tag without a block gets a link button that moves its
 trigger words found in the prompt into a new block. Turn it off with
 **Keep Trigger Words with their LoRA** (Settings → Lora Manager); `</lora>`
 already in a prompt is still removed then.
+
+**LoRA groups**: a few LoRAs that go together at their own strengths, e.g.
+two style LoRAs at 0.3 and 0.2, saved under a name to add in one go.
+
+* In the LoRA strengths popup, tick the LoRAs to keep (all are ticked when it
+  opens), set their strengths, then **Save Checked LoRAs as Group…**. The
+  group takes each tag with its strength and its trigger block, or for a LoRA
+  without a block, its trigger groups found in the prompt. **Insert LoRA
+  Group** adds a saved group to the end of the prompt as one undo step.
+* The **Groups** tab of the LoRA browser lists the groups. Change each LoRA's
+  strength and trigger words there, remove LoRAs from a group, add the LoRAs
+  selected in the Library tab, rename or delete a group (deleting moves the file
+  to the trash). Edits are saved as you make them. **Save as Group…** in the
+  Library tab makes a new group of the selected LoRAs.
+* A group is a one-line wildcard file in `wildcards/lora-groups/`, so
+  `__lora-groups/name__` in a prompt adds it as well, and the Wildcards
+  browser shows it. Names are lower case; spaces become `_`.
 
 ### Recipe Browser
 
