@@ -137,7 +137,7 @@ class StageTimeline(QWidget):
             painter.setFont(bold_font if is_active else normal_font)
             fm = QFontMetrics(painter.font())
             label = str(i + 1)
-            if self._steps > 0 and i > 0:
+            if self._steps > 0:
                 long_label = f"{label} · {prompt_stages.to_step(bounds[i], self._steps)}"
                 if fm.horizontalAdvance(long_label) + 8 < segment.width():
                     label = long_label
@@ -312,7 +312,6 @@ class PromptStagesWidget(QWidget):
         header.setSpacing(4)
         header.addWidget(self._badge)
         header.addWidget(self._when, 1)
-        header.addStretch()  # keeps the buttons right while stage 1 hides the label
         header.addWidget(self._remove_button)
         header.addWidget(self._add_button)
 
@@ -388,16 +387,18 @@ class PromptStagesWidget(QWidget):
             f" border: 1px solid {stage_outline_color(active).name()};"
         )
         stage = self._stages[active - 1] if 0 < active <= len(self._stages) else None
+        start = stage.start if stage is not None else 0.0  # stage 1 starts at the first step
+        when = _("from") + f" {round(start * 100)}%"
+        if steps > 0:
+            when = _("from step") + f" {prompt_stages.to_step(start, steps)}/{steps}"
+        self._when.setText(when)
         if stage is not None:
-            when = _("from") + f" {round(stage.start * 100)}%"
-            if steps > 0:
-                when = _("from step") + f" {prompt_stages.to_step(stage.start, steps)}/{steps}"
-            self._when.setText(when)
             self._positive_mode.setCurrentIndex(0 if stage.append else 1)
             modes = [m for m, _label in self._negative_modes]
             self._negative_mode.setCurrentIndex(modes.index(stage.negative_mode))
         # Stage 1 is the main prompt and has no settings of its own
-        for widget in (self._badge, self._when, self._remove_button, self._modes):
+        # Stage 1 is the main prompt: always there, its modes are those of the main fields
+        for widget in (self._remove_button, self._modes):
             widget.setVisible(stage is not None)
         has_negative = self._root is not None and self._root.negative_enabled
         self._negative_label.setVisible(stage is not None and has_negative)
