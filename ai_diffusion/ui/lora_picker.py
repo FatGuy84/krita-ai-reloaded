@@ -927,11 +927,11 @@ class LoraBrowser(QWidget):
             return
 
         region = model.regions.active_or_root
-        current = region.positive
+        current = region.prompt_text
         if position == _POS_START:
-            region.positive = addition + "\n" + current.lstrip("\n")
+            region.prompt_text = addition + "\n" + current.lstrip("\n")
         else:  # end (also the cursor fallback)
-            region.positive = current.rstrip("\n") + "\n" + addition
+            region.prompt_text = current.rstrip("\n") + "\n" + addition
 
     def _insert_at_cursor(self, addition: str) -> bool:
         # the prompt widget that owns the positive field is an ancestor - walk up

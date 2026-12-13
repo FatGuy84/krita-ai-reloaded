@@ -57,7 +57,7 @@ class PromptBatchDialog(QDialog):
         self._job: ollama.Generation | None = None
         self._running = False
         self._cancelled = False
-        self._protected = ollama.protect(region.positive)
+        self._protected = ollama.protect(region.prompt_text)
 
         self._variation_mode = QRadioButton(_("Vary current prompt"), self)
         self._variation_mode.setChecked(bool(self._protected.text))
@@ -275,7 +275,7 @@ class PromptBatchDialog(QDialog):
             prompt = format_option_group(self._results, sequential=True)
         # protected tokens (LoRA tags, wildcards) sit outside the group, so they apply to
         # every entry instead of being repeated inside each one
-        self._region.positive = self._protected.restore(prompt)
+        self._region.prompt_text = self._protected.restore(prompt)
 
         model = root.active_model
         if model is not None and self._set_batch_count.isChecked():

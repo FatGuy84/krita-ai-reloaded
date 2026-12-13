@@ -458,11 +458,11 @@ class WildcardBrowser(QWidget):
             return
 
         region = model.regions.active_or_root
-        current = region.positive
+        current = region.prompt_text
         if position == _POS_START:
-            region.positive = tag + "\n" + current.lstrip("\n")
+            region.prompt_text = tag + "\n" + current.lstrip("\n")
         else:
-            region.positive = current.rstrip("\n") + "\n" + tag
+            region.prompt_text = current.rstrip("\n") + "\n" + tag
 
     def _insert_at_cursor(self, text: str) -> bool:
         # the prompt widget is an ancestor, not the direct parent: that is the dialog

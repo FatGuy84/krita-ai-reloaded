@@ -544,7 +544,29 @@ prompt_source_key = "krita-ai-diffusion"
 def create_prompt_source(params: JobParams):
     meta = params.metadata
     prompts = {"prompt": meta.get("prompt", ""), "negative_prompt": meta.get("negative_prompt", "")}
+    if isinstance(stages := meta.get("prompt_stages"), list) and stages:
+        keys = ("start", "prompt", "append", "negative", "negative_mode")
+        prompts["prompt_stages"] = [
+            {k: s[k] for k in keys if k in s} for s in stages if isinstance(s, dict)
+        ]
     return json.dumps(prompts, ensure_ascii=False)
+
+
+def _stages_metadata(stages: list, steps: int):
+    """Every stage with the prompts it ran with, on one line for the settings."""
+    parts = []
+    for number, s in enumerate((s for s in stages if isinstance(s, dict)), 2):
+        start = float(s.get("start", 0))
+        when = f"{round(start * 100)}%"
+        if isinstance(steps, int) and steps > 0:
+            when += f" (step {round(start * steps)})"
+        positive = s.get("prompt_final", s.get("prompt", ""))
+        part = f"Stage {number} from {when}: {positive}"
+        if "negative_final" in s:
+            part += f" | Negative: {s['negative_final']}"
+        parts.append(part)
+    text = " ; ".join(parts)
+    return " ".join(text.split()).replace('"', "'")
 
 
 # creates the img text metadata for embedding in PNG files in style like Automatic1111
@@ -589,15 +611,7 @@ def create_img_metadata(params: JobParams):
     if strength is not None and strength != 1.0:
         lines[-1] += f", Denoising strength: {strength}"
     if isinstance(stages := meta.get("prompt_stages"), list) and stages:
-        parts = []
-        for s in stages:
-            if isinstance(s, dict):
-                mode = "+" if s.get("append", True) else "="
-                parts.append(
-                    f"{round(float(s.get('start', 0)) * 100)}% {mode} {s.get('prompt', '')}"
-                )
-        text = "; ".join(parts).replace('"', "'")
-        lines[-1] += f', Prompt stages: "{text}"'
+        lines[-1] += f', Prompt stages: "{_stages_metadata(stages, steps)}"'
 
     if mode := create_mode_label(params):
         lines[-1] += f", Mode: {mode}"

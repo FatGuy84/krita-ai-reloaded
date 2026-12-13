@@ -296,8 +296,8 @@ class LoraGroupBrowser(QWidget):
         if model is None or not self._entries:
             return
         region = model.regions.active_or_root
-        current = region.positive.rstrip()
-        region.positive = current + ("\n" if current else "") + format_group(self._entries)
+        current = region.prompt_text.rstrip()
+        region.prompt_text = current + ("\n" if current else "") + format_group(self._entries)
 
     def _copy(self):
         if clipboard := QGuiApplication.clipboard():

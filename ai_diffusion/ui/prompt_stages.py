@@ -1,10 +1,18 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import QMetaObject, QObject, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QFontMetrics, QMouseEvent, QPainter, QPaintEvent, QPen
+from PyQt5.QtCore import QMetaObject, QRectF, Qt, pyqtSignal
+from PyQt5.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+)
 from PyQt5.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -19,7 +27,6 @@ from ..model.properties import Binding
 from ..model.region import RootRegion
 from ..prompt_stages import Stage
 from . import theme
-from .widget import TextPromptWidget
 
 _colors_dark = ["#4a4580", "#1f5f4e", "#7a3d26", "#713550", "#3d5a80", "#6b5a1f"]
 _colors_light = ["#d9d6f7", "#c3ead9", "#f6d3c4", "#f5cfdd", "#cfe0f3", "#efe0b0"]
@@ -35,9 +42,11 @@ def stage_color(index: int):
 
 
 class StageTimeline(QWidget):
-    """The sampling schedule as a bar, one segment per stage. The lines between the
-    segments are dragged to move where a stage starts."""
+    """The sampling schedule as a bar, one segment per stage. Clicking a segment selects
+    the stage the prompt fields show, the lines between segments are dragged to move
+    where a stage starts."""
 
+    stage_selected = pyqtSignal(int)
     start_changed = pyqtSignal(int, float)
     drag_finished = pyqtSignal()
 
@@ -49,25 +58,27 @@ class StageTimeline(QWidget):
         self._starts: list[float] = []  # stages after the main prompt
         self._steps = 0
         self._skip = 0.0
+        self._active = 0
         self._drag: int | None = None
         self._hover: int | None = None
 
         fm = QFontMetrics(self.font())
-        self._bar_height = fm.height() + 8
-        self.setFixedHeight(self._bar_height + fm.height() + 6)
+        self._bar_height = fm.height() + 10
+        self.setFixedHeight(self._bar_height + fm.height() + 8)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
         self.setToolTip(
             _(
-                "Drag the lines to choose where each stage takes over. Early steps decide the composition, late ones only details."
+                "Click a stage to edit its prompt above. Drag the lines to choose where each stage takes over: early steps decide the composition, late ones only details."
             )
         )
 
-    def set_state(self, starts: list[float], steps: int, skip: float):
+    def set_state(self, starts: list[float], steps: int, skip: float, active: int):
         if self._drag is None:  # the dragged value is ahead of the model
             self._starts = list(starts)
         self._steps = steps
         self._skip = skip
+        self._active = active
         self.update()
 
     @property
@@ -76,7 +87,7 @@ class StageTimeline(QWidget):
 
     def _bar_rect(self):
         width = self.width() - 2 * self._margin
-        return QRectF(self._margin, 1, max(1, width), self._bar_height)
+        return QRectF(self._margin, 4, max(1, width), self._bar_height)
 
     def _x(self, value: float):
         r = self._bar_rect()
@@ -94,18 +105,29 @@ class StageTimeline(QWidget):
         near = [d for d in distances if d[0] <= self._grab_distance]
         return min(near)[1] if near else None
 
+    def _segment_at(self, x: float):
+        value = (x - self._bar_rect().left()) / self._bar_rect().width()
+        return sum(1 for s in self._starts if s <= value)
+
     def paintEvent(self, a0: QPaintEvent | None):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bar = self._bar_rect()
         text_color = self.palette().text().color()
-        fm = QFontMetrics(self.font())
+        normal_font = self.font()
+        bold_font = QFont(normal_font)
+        bold_font.setBold(True)
 
         bounds = [0.0, *self._starts, 1.0]
+        segments: list[QRectF] = []
         for i in range(len(bounds) - 1):
             left, right = self._x(bounds[i]), self._x(bounds[i + 1])
             segment = QRectF(left, bar.top(), right - left, bar.height())
+            segments.append(segment)
             painter.fillRect(segment, stage_color(i))
+            is_active = i == self._active
+            painter.setFont(bold_font if is_active else normal_font)
+            fm = QFontMetrics(painter.font())
             label = str(i + 1)
             if self._steps > 0 and i > 0:
                 long_label = f"{label} · {prompt_stages.to_step(bounds[i], self._steps)}"
@@ -113,22 +135,25 @@ class StageTimeline(QWidget):
                     label = long_label
             if fm.horizontalAdvance(label) + 6 < segment.width():
                 painter.setPen(text_color)
-                text_rect = segment.adjusted(5, 0, 0, 0)
-                painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, label)
+                painter.drawText(segment.adjusted(5, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, label)
+        painter.setFont(normal_font)
+        fm = QFontMetrics(normal_font)
 
         if self._skip > 0:
             skipped = QRectF(bar.left(), bar.top(), self._x(self._skip) - bar.left(), bar.height())
             painter.fillRect(skipped, QColor(theme.base))
-            hatch = QColor(theme.grey)
-            painter.fillRect(skipped, QBrush(hatch, Qt.BrushStyle.BDiagPattern))
+            painter.fillRect(skipped, QBrush(QColor(theme.grey), Qt.BrushStyle.BDiagPattern))
             label = _("skipped")
             if fm.horizontalAdvance(label) + 8 < skipped.width():
                 painter.setPen(QColor(theme.grey))
                 painter.drawText(skipped, Qt.AlignmentFlag.AlignCenter, label)
 
-        painter.setPen(QPen(QColor(theme.line_base), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(theme.line_base), 1))
         painter.drawRect(bar)
+        if 0 <= self._active < len(segments):  # the stage the prompt fields show
+            painter.setPen(QPen(text_color, 2))
+            painter.drawRect(segments[self._active].adjusted(1, 1, -1, -1))
 
         for i, start in enumerate(self._starts):
             x = self._x(start)
@@ -149,11 +174,15 @@ class StageTimeline(QWidget):
 
     def mousePressEvent(self, a0: QMouseEvent | None):
         if a0 and a0.button() == Qt.MouseButton.LeftButton:
-            self._drag = self._handle_at(a0.pos().x())
-            if self._drag is not None:
-                a0.accept()
-                self.update()
-                return
+            x = a0.pos().x()
+            self._drag = self._handle_at(x)
+            if self._drag is not None:  # dragging a line edits the stage it starts
+                self.stage_selected.emit(self._drag + 1)
+            elif self._bar_rect().contains(a0.pos().x(), a0.pos().y()):
+                self.stage_selected.emit(self._segment_at(x))
+            a0.accept()
+            self.update()
+            return
         super().mousePressEvent(a0)
 
     def mouseMoveEvent(self, a0: QMouseEvent | None):
@@ -170,10 +199,10 @@ class StageTimeline(QWidget):
         hover = self._handle_at(x)
         if hover != self._hover:
             self._hover = hover
-            cursor = (
-                Qt.CursorShape.SizeHorCursor if hover is not None else Qt.CursorShape.ArrowCursor
-            )
-            self.setCursor(cursor)
+            if hover is not None:
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
+            else:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.update()
 
     def mouseReleaseEvent(self, a0: QMouseEvent | None):
@@ -187,123 +216,70 @@ class StageTimeline(QWidget):
     def leaveEvent(self, a0):
         if self._hover is not None and self._drag is None:
             self._hover = None
-            self.unsetCursor()
             self.update()
+        self.unsetCursor()
         super().leaveEvent(a0)
 
 
-class StageRow(QWidget):
-    changed = pyqtSignal()
-    remove_requested = pyqtSignal(QWidget)
-
-    _modes = ((True, _("Append")), (False, _("Replace")))
-
-    def __init__(self, stage: Stage, number: int, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.stage = stage
-
-        fm = QFontMetrics(self.font())
-        size = fm.height() + 4
-        self._number = QLabel(str(number), self)
-        self._number.setFixedSize(size, size)
-        self._number.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        color = stage_color(number - 1).name()
-        self._number.setStyleSheet(
-            f"background-color: {color}; border-radius: {size // 2}px; font-weight: bold;"
-        )
-
-        self.prompt = TextPromptWidget(line_count=2, parent=self)
-        self.prompt.setFrameStyle(QFrame.Shape.StyledPanel)
-        self.prompt.text = stage.text
-        self.prompt.text_changed.connect(self._update_text)
-
-        self._when = QLabel(self)
-        self._when.setStyleSheet(f"color: {theme.grey};")
-
-        self._mode = QComboBox(self)
-        for _append, label in self._modes:
-            self._mode.addItem(label)
-        self._mode.setCurrentIndex(0 if stage.append else 1)
-        self._mode.setToolTip(
-            _(
-                "Append: the previous stage's prompt and this text. Replace: only this text, the earlier prompt stops."
-            )
-        )
-        self._mode.currentIndexChanged.connect(self._update_mode)
-
-        self._remove = QToolButton(self)
-        self._remove.setIcon(theme.icon("remove"))
-        self._remove.setAutoRaise(True)
-        self._remove.setToolTip(_("Remove this stage"))
-        self._remove.clicked.connect(lambda: self.remove_requested.emit(self))
-
-        self._warning = QLabel(_("Lies entirely in the part a refine skips, has no effect"), self)
-        self._warning.setStyleSheet(f"color: {theme.yellow}; font-style: italic;")
-        self._warning.setWordWrap(True)
-        self._warning.setVisible(False)
-
-        side = QVBoxLayout()
-        side.setContentsMargins(0, 0, 0, 0)
-        side.setSpacing(2)
-        side.addWidget(self._when)
-        side.addWidget(self._mode)
-        side.addStretch(1)
-
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(4)
-        top.addWidget(self._number, 0, Qt.AlignmentFlag.AlignTop)
-        top.addWidget(self.prompt, 1)
-        top.addLayout(side)
-        top.addWidget(self._remove, 0, Qt.AlignmentFlag.AlignTop)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 2, 0, 2)
-        layout.setSpacing(1)
-        layout.addLayout(top)
-        layout.addWidget(self._warning)
-        self._update_placeholder()
-
-    def update_state(self, steps: int, is_skipped: bool):
-        when = _("from") + f" {round(self.stage.start * 100)}%"
-        if steps > 0:
-            step = prompt_stages.to_step(self.stage.start, steps)
-            when = _("from step") + f" {step}/{steps}"
-            self._when.setToolTip(f"{round(self.stage.start * 100)}%")
-        self._when.setText(when)
-        self._warning.setVisible(is_skipped)
-
-    def _update_text(self, text: str):
-        self.stage = self.stage._replace(text=text)
-        self.changed.emit()
-
-    def _update_mode(self, index: int):
-        self.stage = self.stage._replace(append=self._modes[index][0])
-        self._update_placeholder()
-        self.changed.emit()
-
-    def _update_placeholder(self):
-        if self.stage.append:
-            self.prompt.setPlaceholderText(_("Added to the prompt from here on"))
-        else:
-            self.prompt.setPlaceholderText(_("Replaces the prompt from here on"))
-
-
 class PromptStagesWidget(QWidget):
-    """Prompts which take over from the main prompt part way through sampling. The main
-    prompt above is stage 1, the rows here are the stages which follow it."""
+    """Prompts which take over from the main prompt part way through sampling. The
+    prompt fields above show the stage selected in the timeline, this bar holds the
+    timeline and the settings of that stage."""
+
+    _positive_modes = ((True, _("Append")), (False, _("Replace")))
+    _negative_modes = (
+        ("append", _("Append")),
+        ("inherit", _("Inherit")),
+        ("replace", _("Replace")),
+    )
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._root: RootRegion | None = None
         self._stages: list[Stage] = []
-        self._rows: list[StageRow] = []
         self._bindings: list[QMetaObject.Connection | Binding] = []
-        self._committing = False
 
         self._timeline = StageTimeline(self)
+        self._timeline.stage_selected.connect(self._select_stage)
         self._timeline.start_changed.connect(self._move_stage)
-        self._timeline.drag_finished.connect(self._commit)
+        self._timeline.drag_finished.connect(self._commit_starts)
+
+        fm = QFontMetrics(self.font())
+        self._badge = QLabel(self)
+        self._badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._badge.setFixedHeight(fm.height() + 4)
+        self._badge.setMinimumWidth(fm.height() + 4)
+
+        self._when = QLabel(self)
+        self._when.setStyleSheet(f"color: {theme.grey};")
+
+        self._positive_label = QLabel(_("Prompt") + ":", self)
+        self._positive_mode = QComboBox(self)
+        for _value, label in self._positive_modes:
+            self._positive_mode.addItem(label)
+        self._positive_mode.setToolTip(
+            _(
+                "Append: the previous stage's prompt and this text. Replace: only this text, the earlier prompt stops."
+            )
+        )
+        self._positive_mode.activated.connect(self._set_positive_mode)
+
+        self._negative_label = QLabel(_("Negative") + ":", self)
+        self._negative_mode = QComboBox(self)
+        for _value, label in self._negative_modes:
+            self._negative_mode.addItem(label)
+        self._negative_mode.setToolTip(
+            _(
+                "Inherit: keep the previous stage's negative prompt. Append: add this stage's negative to it. Replace: use only this stage's negative."
+            )
+        )
+        self._negative_mode.activated.connect(self._set_negative_mode)
+
+        self._remove_button = QToolButton(self)
+        self._remove_button.setIcon(theme.icon("remove"))
+        self._remove_button.setAutoRaise(True)
+        self._remove_button.setToolTip(_("Remove this stage"))
+        self._remove_button.clicked.connect(self._remove_stage)
 
         self._add_button = QToolButton(self)
         self._add_button.setText("+ " + _("Stage"))
@@ -311,33 +287,31 @@ class PromptStagesWidget(QWidget):
         self._add_button.setToolTip(_("Add a prompt which takes over later in the sampling"))
         self._add_button.clicked.connect(self._add_stage)
 
-        self._hint = QLabel(self)
-        self._hint.setWordWrap(True)
-        self._hint.setStyleSheet(f"color: {theme.grey}; font-style: italic;")
+        self._warning = QLabel(self)
+        self._warning.setWordWrap(True)
+        self._warning.setStyleSheet(f"color: {theme.yellow}; font-style: italic;")
+        self._warning.setVisible(False)
 
-        self._regions_warning = QLabel(
-            _("Stages only apply while there are no regions, regions keep their prompt."), self
-        )
-        self._regions_warning.setWordWrap(True)
-        self._regions_warning.setStyleSheet(f"color: {theme.yellow}; font-style: italic;")
-        self._regions_warning.setVisible(False)
-
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addWidget(self._hint, 1)
-        footer.addWidget(self._add_button)
-
-        self._rows_layout = QVBoxLayout()
-        self._rows_layout.setContentsMargins(0, 0, 0, 0)
-        self._rows_layout.setSpacing(0)
+        controls = QHBoxLayout()
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(4)
+        controls.addWidget(self._badge)
+        controls.addWidget(self._when)
+        controls.addSpacing(6)
+        controls.addWidget(self._positive_label)
+        controls.addWidget(self._positive_mode)
+        controls.addWidget(self._negative_label)
+        controls.addWidget(self._negative_mode)
+        controls.addStretch(1)
+        controls.addWidget(self._remove_button)
+        controls.addWidget(self._add_button)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 2)
+        layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(2)
         layout.addWidget(self._timeline)
-        layout.addLayout(self._rows_layout)
-        layout.addWidget(self._regions_warning)
-        layout.addLayout(footer)
+        layout.addLayout(controls)
+        layout.addWidget(self._warning)
 
     @property
     def root(self):
@@ -353,104 +327,118 @@ class PromptStagesWidget(QWidget):
         if root is not None:
             model = root._model
             self._bindings = [
-                root.stages_changed.connect(self._load),
-                root.added.connect(self._update_regions_warning),
-                root.removed.connect(self._update_regions_warning),
-                model.style_changed.connect(self._update_state),
-                model.strength_changed.connect(self._update_state),
+                root.stages_changed.connect(self._update),
+                root.active_stage_changed.connect(self._update),
+                root.negative_enabled_changed.connect(self._update),
+                root.added.connect(self._update),
+                root.removed.connect(self._update),
+                model.style_changed.connect(self._update),
+                model.strength_changed.connect(self._update),
             ]
-            self._load(root.stages)
-            self._update_regions_warning()
+            self._update()
 
-    def _load(self, data: list):
-        if self._committing:
-            return
-        stages = prompt_stages.parse(data)
-        if stages != self._stages or len(self._rows) != len(stages):
-            self._stages = stages
-            self._rebuild()
-
-    def _rebuild(self):
-        for row in self._rows:
-            self._rows_layout.removeWidget(row)
-            row.deleteLater()
-        self._rows = []
-        for i, stage in enumerate(self._stages):
-            row = StageRow(stage, i + 2, self)
-            row.changed.connect(self._row_changed)
-            row.remove_requested.connect(self._remove_stage)
-            self._rows_layout.addWidget(row)
-            self._rows.append(row)
-        self._update_state()
+    @property
+    def _active(self):
+        return self._root.active_stage if self._root else 0
 
     @property
     def _steps(self):
-        if self._root is None:
-            return 0
-        return self._root._model.style.sampler_steps
+        return self._root._model.style.sampler_steps if self._root else 0
 
     @property
     def _skip(self):
-        if self._root is None:
-            return 0.0
-        return max(0.0, 1.0 - self._root._model.strength)
+        return max(0.0, 1.0 - self._root._model.strength) if self._root else 0.0
 
-    def _update_state(self, *_args):
-        steps, skip = self._steps, self._skip
+    def _update(self, *_args):
+        if self._root is None:
+            return
+        if not self._timeline.is_dragging:
+            self._stages = prompt_stages.parse(self._root.stages)
+        self._update_display()
+
+    def _update_display(self):
+        steps, skip, active = self._steps, self._skip, self._active
         starts = [s.start for s in self._stages]
-        self._timeline.set_state(starts, steps, skip)
-        for i, row in enumerate(self._rows):
-            next_start = starts[i + 1] if i + 1 < len(starts) else 1.0
-            row.update_state(steps, skip > 0 and prompt_stages.skipped(next_start, 1.0 - skip))
+        self._timeline.set_state(starts, steps, skip, active)
+
+        self._badge.setText(f" {active + 1} ")
+        self._badge.setStyleSheet(
+            f"background-color: {stage_color(active).name()}; border-radius: 3px; font-weight: bold;"
+        )
+        stage = self._stages[active - 1] if 0 < active <= len(self._stages) else None
+        if stage is None:
+            self._when.setText(_("Main prompt, from the first step"))
+        else:
+            when = _("from") + f" {round(stage.start * 100)}%"
+            if steps > 0:
+                when = _("from step") + f" {prompt_stages.to_step(stage.start, steps)}/{steps}"
+            self._when.setText(when)
+            self._positive_mode.setCurrentIndex(0 if stage.append else 1)
+            modes = [m for m, _label in self._negative_modes]
+            self._negative_mode.setCurrentIndex(modes.index(stage.negative_mode))
+        for widget in (self._positive_label, self._positive_mode, self._remove_button):
+            widget.setVisible(stage is not None)
+        has_negative = self._root is not None and self._root.negative_enabled
+        self._negative_label.setVisible(stage is not None and has_negative)
+        self._negative_mode.setVisible(stage is not None and has_negative)
+
         can_add = (
             len(self._stages) + 1 < prompt_stages.max_stages
             and prompt_stages.new_stage_start(self._stages) is not None
         )
         self._add_button.setEnabled(can_add)
-        if len(self._stages) == 0:
-            self._hint.setText(_("The prompt above is stage 1. Add a stage to change it later on."))
-        else:
-            self._hint.setText(_("Stage 1 is the prompt above."))
 
-    def _update_regions_warning(self, *_args):
-        self._regions_warning.setVisible(self._root is not None and len(self._root) > 0)
+        warnings = []
+        if self._root is not None and len(self._root) > 0:
+            warnings.append(_("Stages only apply while there are no regions."))
+        if stage is not None and skip > 0:
+            next_start = starts[active] if active < len(starts) else 1.0
+            if prompt_stages.skipped(next_start, 1.0 - skip):
+                warnings.append(_("This stage lies entirely in the part a refine skips."))
+        self._warning.setText(" ".join(warnings))
+        self._warning.setVisible(len(warnings) > 0)
+
+    def _select_stage(self, index: int):
+        if self._root is not None:
+            self._root.active_stage = index
 
     def _move_stage(self, index: int, start: float):
         self._stages[index] = self._stages[index]._replace(start=start)
-        self._rows[index].stage = self._stages[index]
-        self._update_state()
+        self._update_display()
 
-    def _row_changed(self):
-        self._stages = [row.stage for row in self._rows]
-        self._update_state()
-        self._commit()
+    def _commit_starts(self):
+        if self._root is not None:
+            self._root.stages = prompt_stages.to_data(self._stages)
+
+    def _set_positive_mode(self, index: int):
+        if self._root is not None:
+            self._root.update_edited_stage(append=self._positive_modes[index][0])
+
+    def _set_negative_mode(self, index: int):
+        if self._root is not None:
+            self._root.update_edited_stage(negative_mode=self._negative_modes[index][0])
 
     def _add_stage(self):
-        start = prompt_stages.new_stage_start(self._stages)
-        if start is None or len(self._stages) + 1 >= prompt_stages.max_stages:
+        if self._root is None:
             return
-        steps = self._steps
-        if steps > 0:
+        stages = prompt_stages.parse(self._root.stages)
+        start = prompt_stages.new_stage_start(stages)
+        if start is None or len(stages) + 1 >= prompt_stages.max_stages:
+            return
+        if (steps := self._steps) > 0:
             start = round(start * steps) / steps
-        start = prompt_stages.clamp_start(
-            [*(s.start for s in self._stages), start], len(self._stages), start
-        )
-        self._stages.append(Stage(start, "", True))
-        self._rebuild()
-        self._commit()
-        self._rows[-1].prompt.setFocus()
+        starts = [*(s.start for s in stages), start]
+        start = prompt_stages.clamp_start(starts, len(stages), start)
+        stages.append(Stage(start))
+        self._root.stages = prompt_stages.to_data(stages)
+        self._root.active_stage = len(stages)
 
-    def _remove_stage(self, row: QObject):
-        index = self._rows.index(row)  # type: ignore[arg-type]
-        del self._stages[index]
-        self._rebuild()
-        self._commit()
-
-    def _commit(self):
-        if self._root is None or self._timeline.is_dragging:
+    def _remove_stage(self):
+        if self._root is None or self._active == 0:
             return
-        self._committing = True
-        try:
-            self._root.stages = prompt_stages.to_data(self._stages)
-        finally:
-            self._committing = False
+        stages = prompt_stages.parse(self._root.stages)
+        index = self._active - 1
+        if index < len(stages):
+            del stages[index]
+            self._root.active_stage = index  # the stage before it
+            self._root.stages = prompt_stages.to_data(stages)

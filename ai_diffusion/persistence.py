@@ -11,7 +11,7 @@ from PyQt5.QtCore import QByteArray, QObject
 from PyQt5.QtGui import QImageReader
 from PyQt5.QtWidgets import QMessageBox
 
-from . import eventloop
+from . import eventloop, prompt_stages
 from .backend.api import FillMode, InpaintMode
 from .image import Image, ImageCollection
 from .localization import translate as _
@@ -418,6 +418,9 @@ def import_prompt_from_file(model: DocumentModel):
                 prompts = json.loads(text)
                 model.regions.positive = str(prompts.get("prompt", ""))
                 model.regions.negative = str(prompts.get("negative_prompt", ""))
+                if stages := prompt_stages.parse(prompts.get("prompt_stages")):
+                    model.regions.stages = prompt_stages.to_data(stages)
+                    model.regions.stages_enabled = True
             # A1111
             elif text := image_text.get("parameters"):
                 if "Negative prompt:" in text:

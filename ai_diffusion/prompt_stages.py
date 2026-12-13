@@ -2,7 +2,8 @@
 
 The main prompt is always the first stage and starts at 0. Further stages are stored as
 plain dicts (persisted with the document and the job history):
-    {"start": float in (0, 1), "text": str, "append": bool}
+    {"start": float in (0, 1), "text": str, "append": bool,
+     "negative": str, "negative_mode": "inherit" | "append" | "replace"}
 """
 
 from __future__ import annotations
@@ -12,14 +13,24 @@ from typing import Any, NamedTuple
 max_stages = 6  # including the main prompt
 min_gap = 0.01  # smallest distance between two stage starts
 
+negative_modes = ("inherit", "append", "replace")
+
 
 class Stage(NamedTuple):
     start: float
-    text: str
+    text: str = ""
     append: bool = True
+    negative: str = ""
+    negative_mode: str = "inherit"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"start": round(self.start, 4), "text": self.text, "append": self.append}
+        return {
+            "start": round(self.start, 4),
+            "text": self.text,
+            "append": self.append,
+            "negative": self.negative,
+            "negative_mode": self.negative_mode,
+        }
 
 
 def parse(data: Any) -> list[Stage]:
@@ -35,7 +46,12 @@ def parse(data: Any) -> list[Stage]:
         except (TypeError, ValueError):
             continue
         start = min(max(start, min_gap), 1.0 - min_gap)
-        result.append(Stage(start, str(item.get("text", "")), bool(item.get("append", True))))
+        mode = str(item.get("negative_mode", "inherit"))
+        if mode not in negative_modes:
+            mode = "inherit"
+        text = str(item.get("text", item.get("prompt", "")))
+        negative = str(item.get("negative", ""))
+        result.append(Stage(start, text, bool(item.get("append", True)), negative, mode))
     result.sort(key=lambda s: s.start)
     return result[: max_stages - 1]
 
@@ -69,13 +85,19 @@ def skipped(next_start: float, strength: float) -> bool:
     return next_start <= 1.0 - strength + 1e-6
 
 
+def join(previous: str, text: str):
+    return ", ".join(t for t in (previous, text) if t)
+
+
 def summary(stages: list[Stage], steps: int = 0) -> str:
-    """Short description for the history tooltip and image metadata."""
+    """Short description for the history tooltip."""
     parts = []
     for s in stages:
         when = f"{round(s.start * 100)}%"
         if steps:
             when += f" (step {to_step(s.start, steps)})"
-        mode = "+" if s.append else "="
-        parts.append(f"{when} {mode} {s.text}")
+        part = f"{when} {'+' if s.append else '='} {s.text}"
+        if s.negative_mode != "inherit":
+            part += f" [neg {'+' if s.negative_mode == 'append' else '='} {s.negative}]"
+        parts.append(part)
     return "; ".join(parts)

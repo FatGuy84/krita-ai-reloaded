@@ -636,17 +636,17 @@ class AnimadexBrowser(QWidget):
         if position == _POS_CURSOR and self._insert_at_cursor(text):
             return
         region = model.regions.active_or_root
-        current = region.positive.strip()
+        current = region.prompt_text.strip()
         block = self._is_wildcard_block(entries)  # a multi-line group goes on its own line
         if not current:
-            region.positive = text
+            region.prompt_text = text
         elif position == _POS_START:
-            region.positive = f"{text}\n{current}" if block else f"{text}, {current}"
+            region.prompt_text = f"{text}\n{current}" if block else f"{text}, {current}"
         elif block:
-            region.positive = f"{current}\n{text}"
+            region.prompt_text = f"{current}\n{text}"
         else:
             separator = " " if current.endswith(",") else ", "
-            region.positive = current + separator + text
+            region.prompt_text = current + separator + text
 
     def _insert_at_cursor(self, text: str) -> bool:
         # the prompt widget is an ancestor, not the direct parent: that is the dialog

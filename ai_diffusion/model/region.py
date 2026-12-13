@@ -46,6 +46,15 @@ class Region(QObject, ObservableProperties):
         self._layers = []
         self.control = ControlLayerList(model)
 
+    @property
+    def prompt_text(self):
+        """The prompt the prompt tools edit, see RootRegion.prompt_text."""
+        return self.positive
+
+    @prompt_text.setter
+    def prompt_text(self, value: str):
+        self.positive = value
+
     def _get_layers(self):
         col = self._parent._model.layers.updated()
         all = (col.find(id) for id in self._layers)
@@ -158,16 +167,21 @@ class RootRegion(QObject, ObservableProperties):
     negative = Property("", persist=True)
     negative_enabled = Property(True)
     negative_enabled_live = Property(True)
-    # Prompt stages: `positive` is the first stage, these take over later in sampling.
-    # Each is a dict {"start": float 0..1, "text": str, "append": bool}, sorted by start.
+    # Prompt stages: `positive`/`negative` are the first stage, these take over later in
+    # sampling. Stored as dicts, see prompt_stages.py. `active_stage` is the one the prompt
+    # fields show (0 = the first), not saved.
     stages_enabled = Property(False, persist=True)
     stages = Property([], persist=True)
+    active_stage = Property(0)
     control: ControlLayerList
 
     positive_changed = pyqtSignal(str)
     negative_changed = pyqtSignal(str)
     stages_enabled_changed = pyqtSignal(bool)
     stages_changed = pyqtSignal(list)
+    active_stage_changed = pyqtSignal(int)
+    prompt_text_changed = pyqtSignal(str)
+    negative_text_changed = pyqtSignal(str)
     negative_enabled_changed = pyqtSignal(bool)
     negative_enabled_live_changed = pyqtSignal(bool)
     active_changed = pyqtSignal(Region)
@@ -189,6 +203,85 @@ class RootRegion(QObject, ObservableProperties):
         model.layers.removed.connect(self._remove_orphans)
         model.style_changed.connect(self._handle_style_changed)
         self._handle_style_changed(model.style)
+        self.positive_changed.connect(self._notify_prompt_text)
+        self.negative_changed.connect(self._notify_prompt_text)
+        self.stages_changed.connect(self._notify_prompt_text)
+        self.active_stage_changed.connect(self._notify_prompt_text)
+        self.stages_enabled_changed.connect(self._reset_active_stage)
+        # Only the generate workspace shows stages, prompt tools elsewhere edit the main prompt
+        model.workspace_changed.connect(lambda _workspace: self._reset_active_stage(False))
+
+    # The prompt fields and prompt tools work on the active stage: `prompt_text` and
+    # `negative_text` are the main prompts, or the active stage's own texts.
+
+    @property
+    def edited_stage(self):
+        if self.active_stage <= 0 or not self.stages_enabled:
+            return None
+        stages = prompt_stages.parse(self.stages)
+        index = self.active_stage - 1
+        return stages[index] if index < len(stages) else None
+
+    @property
+    def prompt_text(self):
+        stage = self.edited_stage
+        return self.positive if stage is None else stage.text
+
+    @prompt_text.setter
+    def prompt_text(self, value: str):
+        if self.edited_stage is None:
+            self.positive = value
+        else:
+            self._update_edited_stage(text=value)
+
+    @property
+    def negative_text(self):
+        stage = self.edited_stage
+        return self.negative if stage is None else stage.negative
+
+    @negative_text.setter
+    def negative_text(self, value: str):
+        stage = self.edited_stage
+        if stage is None:
+            self.negative = value
+        elif stage.negative_mode == "inherit" and value:
+            # typing into an inherited negative adds to it, the mode menu can change that
+            self._update_edited_stage(negative=value, negative_mode="append")
+        else:
+            self._update_edited_stage(negative=value)
+
+    def update_edited_stage(self, **changes):
+        if self.edited_stage is not None:
+            self._update_edited_stage(**changes)
+
+    def _update_edited_stage(self, **changes):
+        stages = prompt_stages.parse(self.stages)
+        index = self.active_stage - 1
+        stages[index] = stages[index]._replace(**changes)
+        self.stages = prompt_stages.to_data(stages)
+
+    def stage_negative_inherited(self):
+        """The negative prompt the edited stage gets from the stages before it."""
+        result = self.negative
+        stages = prompt_stages.parse(self.stages)
+        for stage in stages[: max(0, self.active_stage - 1)]:
+            if stage.negative_mode == "append":
+                result = prompt_stages.join(result, stage.negative)
+            elif stage.negative_mode == "replace":
+                result = stage.negative
+        return result
+
+    def _notify_prompt_text(self, *_args):
+        count = len(prompt_stages.parse(self.stages))
+        if self.active_stage > count:  # the edited stage was removed
+            self.active_stage = count
+            return  # active_stage_changed notifies again
+        self.prompt_text_changed.emit(self.prompt_text)
+        self.negative_text_changed.emit(self.negative_text)
+
+    def _reset_active_stage(self, enabled: bool):
+        if not enabled:
+            self.active_stage = 0
 
     def _remove_orphans(self, layer: Layer):
         # A region whose layers were all deleted can no longer be selected or removed from
@@ -434,6 +527,8 @@ def process_regions(
                 s.start,
                 s.text if s.append else workflow.merge_prompt(parent_prompt, s.text),
                 s.append,
+                s.negative,
+                s.negative_mode,
             )
             for s in prompt_stages.parse(root.stages)
         ]

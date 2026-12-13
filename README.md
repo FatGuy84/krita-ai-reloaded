@@ -247,23 +247,33 @@ way through sampling. Early steps settle the composition, late ones only
 details, so for example a portrait can be laid out from a plain prompt and get
 "wet wool, film grain" only for the last quarter of the steps.
 
-The prompt field is stage 1, starting at the first step. Each further stage has
-its own prompt (with autocomplete, wildcards and `<lora:...>` tags) and a start
-point. Drag the lines in the timeline bar to move it, which snaps to whole
-sampler steps. A stage either **appends** its text to the previous stage's
-prompt (the default) or **replaces** it. Up to six stages are allowed.
+A timeline bar appears below the prompt, one coloured segment per stage. **Click
+a segment** and the normal prompt and negative prompt fields show that stage, with
+all prompt tools (Prompts, Wildcards, LoRA, Recipe, AI) working on it. Stage 1 is
+the main prompt and starts at the first step. Drag the lines between segments to
+move where a stage starts, which snaps to whole sampler steps. *+ Stage* adds one
+(up to six in total), the ✕ removes the selected one.
+
+Next to the timeline each stage has two settings:
+
+* **Prompt: Append / Replace** - add the stage's text to the previous stage's
+  prompt (the default), or use only the stage's text from there on.
+* **Negative: Append / Inherit / Replace** - keep the previous stage's negative
+  prompt (the default, shown as the field's placeholder), add to it, or use
+  only the stage's own. Typing into an inherited negative switches it to Append.
 
 * With a Strength below 100% the first part of the schedule is skipped. The
-  bar hatches that part, and a stage which lies completely inside it is marked
-  as having no effect.
+  bar hatches that part, and a stage which lies completely inside it is flagged.
 * Random wildcards in a stage are evaluated on their own, so the main prompt's
   picks stay the same in every stage. Sequential `[[a|b]]` groups follow the
   batch index like everywhere else. A `<lora:...>` tag in a stage applies to
   the whole generation, because a LoRA cannot be switched off half way through.
 * Stages apply to the root prompt only while the document has no regions. The
-  Live workspace ignores them.
-* History keeps the stages: the tooltip lists them, *Apply prompt* restores
-  them, and the image metadata gets a `Prompt stages:` entry.
+  Live workspace ignores them and its prompt fields always show the main prompt.
+* History keeps the stages: the tooltip lists them and *Apply prompt* restores
+  them. Saved PNGs (with *Save image metadata* on) get a `Prompt stages:` entry
+  listing every stage's start and the full prompt and negative it ran with, and
+  opening such a PNG in Krita brings the stages back.
 
 Under the hood each stage is encoded separately, restricted to its slice of
 the schedule with `ConditioningSetTimestepRange`, and the slices are combined

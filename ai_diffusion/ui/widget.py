@@ -773,6 +773,12 @@ class TextPromptWidget(QPlainTextEdit):
         fm = QFontMetrics(ensure(self.document()).defaultFont())
         self.setFixedHeight(fm.lineSpacing() * value + 10)
 
+    def reset_placeholder(self):
+        if not self._is_negative:
+            self.setPlaceholderText(_("Describe the content you want to see, or leave empty."))
+        else:
+            self.setPlaceholderText(_("Describe content you want to avoid."))
+
     @property
     def is_negative(self):
         return self._is_negative
@@ -780,10 +786,7 @@ class TextPromptWidget(QPlainTextEdit):
     @is_negative.setter
     def is_negative(self, value: bool):
         self._is_negative = value
-        if not value:
-            self.setPlaceholderText(_("Describe the content you want to see, or leave empty."))
-        else:
-            self.setPlaceholderText(_("Describe content you want to avoid."))
+        self.reset_placeholder()
 
         if value:
             self.setContentsMargins(0, 2, 0, 2)

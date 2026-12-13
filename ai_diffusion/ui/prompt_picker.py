@@ -416,10 +416,12 @@ class PromptBrowser(QWidget):
         if model is None:
             return
         region = model.regions.active_or_root
-        if not region.positive.strip():
+        if not region.prompt_text.strip():
             QMessageBox.information(self, _("Nothing to Save"), _("The active prompt is empty."))
             return
-        entry = self._library.add(_("New Prompt"), region.positive, negative=model.regions.negative)
+        entry = self._library.add(
+            _("New Prompt"), region.prompt_text, negative=model.regions.negative_text
+        )
         self._apply_filter()
         self._select_item_by_id(entry.id)
         self._title_edit.setFocus()
@@ -451,13 +453,13 @@ class PromptBrowser(QWidget):
             return
 
         region = model.regions.active_or_root
-        current = region.positive
+        current = region.prompt_text
         if position == _POS_REPLACE:
-            region.positive = entry.text
+            region.prompt_text = entry.text
         elif position == _POS_START:
-            region.positive = entry.text + "\n" + current.lstrip("\n")
+            region.prompt_text = entry.text + "\n" + current.lstrip("\n")
         else:
-            region.positive = (
+            region.prompt_text = (
                 current.rstrip("\n") + "\n" + entry.text if current.strip() else entry.text
             )
 

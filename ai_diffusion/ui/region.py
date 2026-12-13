@@ -382,11 +382,16 @@ class ActiveRegionWidget(QFrame):
         is_root_region = isinstance(region, RootRegion)
         if is_root_region:
             self._root = region
+            # The prompt fields show the stage selected in the stage timeline (Live has none)
+            positive, negative = ("positive", "negative") if self.is_slim else ("prompt_text", "negative_text")  # fmt: skip
             self._bindings = [
-                bind(region, "positive", self.positive, "text"),
-                bind(region, "negative", self.negative, "text"),
+                bind(region, positive, self.positive, "text"),
+                bind(region, negative, self.negative, "text"),
                 bind_toggle(region, "stages_enabled", self._stages_button),
                 region.stages_enabled_changed.connect(self._update_stages_visibility),
+                region.active_stage_changed.connect(self._update_stage_placeholders),
+                region.stages_changed.connect(self._update_stage_placeholders),
+                region.negative_changed.connect(self._update_stage_placeholders),
             ]
             if self.is_slim:
                 evt = region.negative_enabled_live_changed
@@ -433,6 +438,29 @@ class ActiveRegionWidget(QFrame):
         show = is_root and not self.is_slim and self._root.stages_enabled
         self.stages.root = self._root if show else None
         self.stages.setVisible(show)
+        self._update_stage_placeholders()
+
+    def _update_stage_placeholders(self, *_args):
+        # A stage's own fields are often empty, the placeholder says what it uses then
+        stage = self._root.edited_stage if isinstance(self._region, RootRegion) else None
+        if stage is None or self.is_slim:
+            self.positive.reset_placeholder()
+            self.negative.reset_placeholder()
+            return
+        number = self._root.active_stage + 1
+        if stage.append:
+            text = _("Stage {number}: added to the previous stage's prompt")
+        else:
+            text = _("Stage {number}: replaces the prompt from here on")
+        self.positive.setPlaceholderText(text.format(number=number))
+        inherited = self._root.stage_negative_inherited().replace("\n", " ")
+        if stage.negative_mode == "replace":
+            negative = _("Stage {number}: negative prompt from here on")
+        elif stage.negative_mode == "append":
+            negative = _("Stage {number}: added to") + f" {inherited}"
+        else:
+            negative = _("Stage {number}: inherits") + f" {inherited}"
+        self.negative.setPlaceholderText(negative.format(number=number))
 
     def focus(self):
         if not (self.positive.has_focus or self.negative.has_focus):
@@ -529,8 +557,7 @@ class ActiveRegionWidget(QFrame):
         if value == self._is_slim:
             return
         self._is_slim = value
-        self._update_prompt_widgets()
-        self._update_stages_visibility()
+        self._setup_bindings(self._region)  # Live edits the main prompt, not a stage
 
     @property
     def has_negative(self):
@@ -560,10 +587,10 @@ class ActiveRegionWidget(QFrame):
         region = self.region
         if region is None:
             return
-        if positive := region.positive:
+        if positive := region.prompt_text:
             translated = await client.translate(positive, settings.prompt_translation)
-            if self.region is region and positive == region.positive:
-                region.positive = translated
+            if self.region is region and positive == region.prompt_text:
+                region.prompt_text = translated
         if isinstance(region, RootRegion) and region.negative:
             negative = region.negative
             translated = await client.translate(negative, settings.prompt_translation)
@@ -732,7 +759,7 @@ class ActiveRegionWidget(QFrame):
 
     def _revert_enhance(self):
         if self._enhance_backup and self.region is not None:
-            self.region.positive = self._enhance_backup.pop()
+            self.region.prompt_text = self._enhance_backup.pop()
             self._revert_action.setEnabled(bool(self._enhance_backup))
 
     def _open_prompt_batch(self):
@@ -846,7 +873,7 @@ class ActiveRegionWidget(QFrame):
             self._report_error(_("No selection on the canvas"))
             return
 
-        original = region.positive
+        original = region.prompt_text
         selection: tuple[int, int] | None = None
         if use_selection:
             cursor = self.positive.textCursor()
@@ -923,13 +950,13 @@ class ActiveRegionWidget(QFrame):
                 result = response
             result = protected.restore(result)
 
-            if self.region is not region or region.positive != original:
+            if self.region is not region or region.prompt_text != original:
                 return  # the prompt changed underneath us while the model was writing
 
             if selection:
                 start, end = selection
                 new_text = original[:start] + result + original[end:]
-                region.positive = new_text
+                region.prompt_text = new_text
                 cursor = self.positive.textCursor()
                 cursor.setPosition(str_index_to_char16_index(new_text, start))
                 cursor.setPosition(
@@ -938,7 +965,7 @@ class ActiveRegionWidget(QFrame):
                 )
                 self.positive.setTextCursor(cursor)
             else:
-                region.positive = result
+                region.prompt_text = result
             if negative_terms and isinstance(region, RootRegion):
                 region.negative = ollama.merge_negative(region.negative, negative_terms)
 

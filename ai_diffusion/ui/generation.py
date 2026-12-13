@@ -958,6 +958,7 @@ class HistoryWidget(QListWidget):
                 if stages := _history_stages(job.params):
                     active.stages = prompt_stages.to_data(stages)
                 active.stages_enabled = len(stages) > 0
+                active.active_stage = 0
             if self._model.workspace is Workspace.custom and self._model.document.is_active:
                 self._model.custom.try_set_params(job.params.metadata)
 

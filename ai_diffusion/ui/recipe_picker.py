@@ -362,15 +362,15 @@ class RecipePickerDialog(QDialog):
 
         region = model.regions
         if replace:
-            region.positive = prompt
+            region.prompt_text = prompt
             if recipe.negative_prompt:
-                region.negative = recipe.negative_prompt
+                region.negative_text = recipe.negative_prompt
         else:
-            current = region.positive
-            region.positive = current.rstrip("\n") + "\n" + prompt if current.strip() else prompt
+            current = region.prompt_text
+            region.prompt_text = current.rstrip("\n") + "\n" + prompt if current.strip() else prompt
             if recipe.negative_prompt:
-                current_neg = region.negative
-                region.negative = (
+                current_neg = region.negative_text
+                region.negative_text = (
                     current_neg.rstrip("\n") + "\n" + recipe.negative_prompt
                     if current_neg.strip()
                     else recipe.negative_prompt

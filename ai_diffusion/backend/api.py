@@ -113,6 +113,8 @@ class PromptStage:
     start: float  # fraction of the sampling schedule, 0 = first step
     positive: str
     append: bool = True  # add to the previous stage's prompt instead of replacing it
+    negative: str = ""
+    negative_mode: str = "inherit"  # inherit, append or replace the previous negative prompt
 
 
 @dataclass

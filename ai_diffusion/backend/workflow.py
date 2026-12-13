@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
+from .. import prompt_stages
 from ..files import FileFormat, FileLibrary
 from ..image import Bounds, Extent, Image, ImageCollection, Mask, multiple_of
 from ..localization import translate as _
@@ -419,6 +421,12 @@ class Region:
         )
 
 
+class StagePrompt(NamedTuple):
+    start: float
+    positive: TextPrompt
+    negative: TextPrompt | None
+
+
 @dataclass
 class Conditioning:
     positive: TextPrompt
@@ -427,19 +435,36 @@ class Conditioning:
     regions: list[Region] = field(default_factory=list)
     style_prompt: str = ""
     edit_reference: bool = False
-    # Prompts which replace `positive` part way through sampling: (start, prompt)
-    stages: list[tuple[float, TextPrompt]] = field(default_factory=list)
+    # Prompts which replace `positive` and `negative` part way through sampling
+    stages: list[StagePrompt] = field(default_factory=list)
 
     @staticmethod
     def from_input(i: ConditioningInput, sampling: SamplingInput | None):
         has_negative = sampling and sampling.cfg_scale > 1
-        # Stages apply to the root prompt only, regions keep theirs for all steps
-        stages = (
-            [] if i.regions else [(s.start, TextPrompt(s.positive, i.language)) for s in i.stages]
-        )
+        positive = TextPrompt(i.positive, i.language)
+        negative = TextPrompt(i.negative, i.language) if has_negative else None
+        # Stages apply to the root prompt only, regions keep theirs for all steps.
+        # A stage which keeps a prompt shares its TextPrompt, so it is encoded once.
+        # Positive and negative stay apart: only the positive is merged with the style.
+        known_pos = {i.positive: positive}
+        known_neg = {i.negative: negative} if negative else {}
+
+        def prompt(known: dict, text: str):
+            return known.setdefault(text, TextPrompt(text, i.language))
+
+        stages = []
+        if not i.regions:
+            stages = [
+                StagePrompt(
+                    s.start,
+                    prompt(known_pos, s.positive),
+                    prompt(known_neg, s.negative) if negative else None,
+                )
+                for s in i.stages
+            ]
         return Conditioning(
-            TextPrompt(i.positive, i.language),
-            TextPrompt(i.negative, i.language) if has_negative else None,
+            positive,
+            negative,
             [Control.from_input(c) for c in i.control],
             [Region.from_input(r, idx, i.language) for idx, r in enumerate(i.regions)],
             i.style,
@@ -504,10 +529,14 @@ def encode_prompt(
 
     if len(cond.regions) <= 1 or all(len(r.loras) == 0 for r in cond.regions):
         positive = cond.positive.encode(w, clip, cond.style_prompt, ref_images)
-        if cond.stages and not cond.regions:
-            positive = _encode_prompt_stages(w, cond, clip, positive, ref_images)
         neg_images = ref_images if clip.arch is Arch.krea2 else None
         negative = cond.negative.encode(w, clip, images=neg_images) if cond.negative else positive
+        if cond.stages and not cond.regions:
+            positives = [cond.positive] + [s.positive for s in cond.stages]
+            positive = _encode_prompt_stages(w, cond, clip, positives, ref_images)
+            negatives = [cond.negative] + [s.negative for s in cond.stages]
+            if cond.negative and any(n is not cond.negative for n in negatives):
+                negative = _encode_prompt_stages(w, cond, clip, negatives, neg_images, False)
         return ConditioningOutput(positive, negative)
 
     assert regions is not None
@@ -532,20 +561,26 @@ def encode_prompt(
 
 
 def _encode_prompt_stages(
-    w: ComfyWorkflow, cond: Conditioning, clip: Clip, first: Output, ref_images: list[Output]
+    w: ComfyWorkflow,
+    cond: Conditioning,
+    clip: Clip,
+    prompts: Sequence[TextPrompt | None],
+    images: list[Output] | None,
+    with_style=True,
 ):
     # Each stage conditions only its own slice of the schedule. The ranges are fractions
     # of the full schedule, so a refine which skips the start also skips the early stages.
-    starts = [0.0] + [start for start, _ in cond.stages]
+    style_prompt = cond.style_prompt if with_style else None
+    starts = [0.0] + [s.start for s in cond.stages]
     ends = starts[1:] + [1.0]
-    encoded = [first] + [p.encode(w, clip, cond.style_prompt, ref_images) for _, p in cond.stages]
     result: Output | None = None
-    for prompt, start, end in zip(encoded, starts, ends):
-        if end <= start:
+    for prompt, start, end in zip(prompts, starts, ends):
+        if end <= start or prompt is None:
             continue
-        ranged = w.conditioning_step_range(prompt, (start, end))
+        encoded = prompt.encode(w, clip, style_prompt, images)
+        ranged = w.conditioning_step_range(encoded, (start, end))
         result = ranged if result is None else w.conditioning_combine(result, ranged)
-    return result or first
+    return ensure(result)
 
 
 def apply_attention_mask(
@@ -1885,37 +1920,6 @@ def prepare_prompts(
     ref_names = _reference_names(cond)
     cond.positive = replace_reference_names(cond.positive, ref_names, layer_replace)
 
-    if cond.stages and not cond.regions:
-        # Resolve every stage to its full text: each one is evaluated on its own (random
-        # wildcards use a different seed per stage), then joined to the previous stage
-        # if it appends, so the first stage's random picks are identical in all of them.
-        stages: list[PromptStage] = []
-        stages_meta: list[dict[str, Any]] = []
-        previous = cond.positive
-        for index, stage in enumerate(cond.stages, 1):
-            text = strip_prompt_comments(stage.positive)
-            text = eval_wildcards(text, seed + index, batch_index)
-            text, stage_loras = extract_loras(text, files.loras)
-            extra_loras = unique(extra_loras + stage_loras, key=lambda l: l.name)
-            text = replace_layers(text, ref_layers, layer_replace)
-            text = replace_reference_names(text, ref_names, layer_replace)
-            if stage.append:
-                text = ", ".join(t for t in (previous, text) if t)
-            else:
-                text += lora_triggers
-                if has_instructions:
-                    text = build_instructions(replace(cond, positive=text), arch, inpaint)
-            stages.append(PromptStage(stage.start, text, append=False))
-            stages_meta.append({
-                "start": stage.start,
-                "prompt": stage.positive,
-                "append": stage.append,
-            })
-            previous = text
-        cond.stages = stages
-        meta["prompt_stages"] = stages_meta
-    else:
-        cond.stages = []
     if cond.positive == "" and inpaint is InpaintMode.remove_object:
         cond.positive = "background scenery"
     meta["prompt_final"] = cond.positive
@@ -1933,6 +1937,19 @@ def prepare_prompts(
             _add_structured_eval(meta, "negative_prompt", seed, batch_index)
         cond.negative = merge_prompt(cond.negative, style.negative_prompt, cond.language)
     meta["negative_prompt_final"] = cond.negative
+
+    if cond.stages and not cond.regions:
+        stage_input = _StagePrep(
+            seed, batch_index, files, ref_layers, ref_names, layer_replace, lora_triggers
+        )
+        stage_input.instructions = (arch, inpaint) if has_instructions else None
+        cond.stages, stages_meta, stage_loras = _prepare_prompt_stages(
+            cond, style, cfg == 1.0, stage_input
+        )
+        extra_loras = unique(extra_loras + stage_loras, key=lambda l: l.name)
+        meta["prompt_stages"] = stages_meta
+    else:
+        cond.stages = []
 
     meta["regions"] = []
     for idx, region in enumerate(cond.regions):
@@ -1953,6 +1970,67 @@ def prepare_prompts(
         meta["prompt"] = meta["regions"][0]["prompt"]
 
     return PreparedPrompt(cond, extra_loras, meta)
+
+
+@dataclass
+class _StagePrep:
+    seed: int
+    batch_index: int
+    files: FileLibrary
+    ref_layers: dict[str, int]
+    ref_names: dict[str, int]
+    layer_replace: str
+    lora_triggers: str
+    instructions: tuple[Arch, InpaintMode | None] | None = None
+
+
+def _prepare_prompt_stages(cond: ConditioningInput, style: Style, no_negative: bool, p: _StagePrep):
+    """Resolve every stage to its full positive and negative text. Each text is evaluated
+    on its own (random wildcards use a different seed per stage), then joined to the
+    previous stage's if it appends, so the first stage's random picks stay the same."""
+    stages: list[PromptStage] = []
+    meta: list[dict[str, Any]] = []
+    loras: list[LoraInput] = []
+    positive, negative = cond.positive, cond.negative
+    for index, stage in enumerate(cond.stages, 1):
+        seed = p.seed + index
+        text = strip_prompt_comments(stage.positive)
+        text = eval_wildcards(text, seed, p.batch_index)
+        text, stage_loras = extract_loras(text, p.files.loras)
+        loras += stage_loras
+        text = replace_layers(text, p.ref_layers, p.layer_replace)
+        text = replace_reference_names(text, p.ref_names, p.layer_replace)
+        if stage.append:
+            text = prompt_stages.join(positive, text)
+        else:
+            text += p.lora_triggers
+            if p.instructions:
+                text = build_instructions(replace(cond, positive=text), *p.instructions)
+
+        mode = stage.negative_mode
+        if no_negative:
+            neg = ""
+        elif mode in ("append", "replace"):
+            neg = eval_wildcards(strip_prompt_comments(stage.negative), seed, p.batch_index)
+            if mode == "append":
+                neg = prompt_stages.join(negative, neg)
+            else:
+                neg = merge_prompt(neg, style.negative_prompt, cond.language)
+        else:
+            neg = negative
+
+        stages.append(PromptStage(stage.start, text, False, neg, "replace"))
+        meta.append({
+            "start": stage.start,
+            "prompt": stage.positive,
+            "append": stage.append,
+            "negative": stage.negative,
+            "negative_mode": mode,
+            "prompt_final": merge_prompt(text, cond.style, cond.language) if text else "",
+            "negative_final": neg,
+        })  # fmt: skip
+        positive, negative = text, neg
+    return stages, meta, loras
 
 
 def prepare(
