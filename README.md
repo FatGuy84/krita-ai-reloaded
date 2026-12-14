@@ -267,8 +267,9 @@ Next to the timeline each stage has two settings:
 * Random wildcards in a stage are evaluated on their own, so the main prompt's
   picks stay the same in every stage. Sequential `[[a|b]]` groups follow the
   batch index like everywhere else.
-* **Style per stage:** a stage can sample with another style (the *Style* row,
-  default *Same as stage N*). It brings that style's checkpoint, LoRAs, style
+* **Style per stage:** a stage can sample with another style. The *Style* button
+  (default *Same as stage N*) opens the searchable style browser; the reset button
+  next to it goes back to the previous stage's style. It brings that style's checkpoint, LoRAs, style
   prompt and negative, sampler and CFG; step count, scheduler, VAE and
   resolution stay the main style's. The sampler is then split at the stage
   starts and each part continues on the noisy latent of the one before, with

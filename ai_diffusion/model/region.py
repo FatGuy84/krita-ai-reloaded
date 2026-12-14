@@ -217,6 +217,10 @@ class RootRegion(QObject, ObservableProperties):
     # `negative_text` are the main prompts, or the active stage's own texts.
 
     @property
+    def model_style(self):
+        return self._model.style
+
+    @property
     def edited_stage(self):
         if self.active_stage <= 0 or not self.stages_enabled:
             return None

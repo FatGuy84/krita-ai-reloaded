@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PyQt5.QtCore import QMetaObject, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import (
     QBrush,
@@ -17,6 +19,7 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPushButton,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -31,6 +34,9 @@ from ..prompt_stages import Stage
 from ..style import Styles
 from ..util import ensure
 from . import theme
+
+if TYPE_CHECKING:
+    from .style_picker import StylePickerDialog
 
 _colors_dark = ["#4a4580", "#1f5f4e", "#7a3d26", "#713550", "#3d5a80", "#6b5a1f"]
 _colors_light = ["#d9d6f7", "#c3ead9", "#f6d3c4", "#f5cfdd", "#cfe0f3", "#efe0b0"]
@@ -308,11 +314,10 @@ class PromptStagesWidget(QWidget):
             combo.setMinimumContentsLength(4)
 
         self._style_label = QLabel(_("Style") + ":", self)
-        self._style = QComboBox(self)
-        self._style.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self._style.setMinimumContentsLength(8)
+        # Hundreds of styles are common, so a searchable browser rather than a combo box
+        self._style = QPushButton(self)
+        self._style.setMinimumWidth(60)
+        self._style.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._style.setToolTip(
             _(
                 "Sample this stage with the model, LoRAs, sampler and CFG of another style. "
@@ -321,9 +326,14 @@ class PromptStagesWidget(QWidget):
                 "Applies when generating the whole image."
             )
         )
-        self._style.activated.connect(self._set_style)
-        Styles.list().changed.connect(self._fill_styles)
-        self._fill_styles()
+        self._style.clicked.connect(self._open_style_picker)
+        self._style_picker: StylePickerDialog | None = None
+        self._style_reset = QToolButton(self)
+        self._style_reset.setIcon(theme.icon("reset"))
+        self._style_reset.setAutoRaise(True)
+        self._style_reset.setToolTip(_("Use the style of the previous stage"))
+        self._style_reset.clicked.connect(lambda: self._set_style(""))
+        Styles.list().changed.connect(self._update_display)
 
         self._remove_button = QToolButton(self)
         self._remove_button.setIcon(theme.icon("remove"))
@@ -392,6 +402,7 @@ class PromptStagesWidget(QWidget):
         style_row.setSpacing(4)
         style_row.addWidget(self._style_label)
         style_row.addWidget(self._style, 1)
+        style_row.addWidget(self._style_reset)
         layout.addWidget(self._style_row)
         layout.addWidget(self._warning)
 
@@ -479,7 +490,7 @@ class PromptStagesWidget(QWidget):
             self._positive_mode.setCurrentIndex(0 if stage.append else 1)
             modes = [m for m, _label in self._negative_modes]
             self._negative_mode.setCurrentIndex(modes.index(stage.negative_mode))
-            self._show_style(stage.style, active)
+            self._show_style(active)
         # Stage 1 is the main prompt: always there, its modes and style are the main ones
         for widget in (self._remove_button, self._modes, self._style_row):
             widget.setVisible(stage is not None)
@@ -523,24 +534,49 @@ class PromptStagesWidget(QWidget):
         if self._root is not None:
             self._root.update_edited_stage(negative_mode=self._negative_modes[index][0])
 
-    def _fill_styles(self):
-        self._style.clear()
-        self._style.addItem("", "")  # text set by _show_style, it names the previous stage
-        for style in sorted(Styles.list().filtered(), key=lambda s: s.name.lower()):
-            self._style.addItem(
-                theme.checkpoint_icon(style.architecture), style.name, style.filename
-            )
-        if self._root is not None:
-            self._update_display()
+    def _inherited_style(self, active: int):
+        # A stage without its own style samples with the closest earlier stage's style
+        for stage in reversed(self._stages[: active - 1]):
+            if stage.style and (style := Styles.list().find(stage.style)):
+                return style
+        return self._root.model_style if self._root is not None else Styles.list().default
 
-    def _show_style(self, filename: str, active: int):
-        self._style.setItemText(0, _("Same as stage {number}", number=active))
-        index = self._style.findData(filename) if filename else 0
-        self._style.setCurrentIndex(max(index, 0))  # a deleted style counts as "same"
+    def _stage_style(self, active: int):
+        stage = self._stages[active - 1]
+        own = Styles.list().find(stage.style) if stage.style else None
+        return own, self._inherited_style(active)
 
-    def _set_style(self, index: int):
+    def _show_style(self, active: int):
+        own, inherited = self._stage_style(active)  # a deleted style counts as "same"
+        if own is not None:
+            self._style.setText(own.name)
+            self._style.setIcon(theme.checkpoint_icon(own.architecture))
+        else:
+            self._style.setText(_("Same as stage {number}", number=active))
+            self._style.setIcon(theme.checkpoint_icon(inherited.architecture))
+        self._style_reset.setVisible(own is not None)
+
+    def _open_style_picker(self):
+        from .style_picker import StylePickerDialog
+
+        active = self._root.active_stage if self._root is not None else 0
+        if not 0 < active <= len(self._stages):
+            return
+        own, inherited = self._stage_style(active)
+        current = own or inherited
+        if self._style_picker is None:
+            self._style_picker = StylePickerDialog(current, parent=self)
+            self._style_picker.setWindowTitle(_("Select Style for Prompt Stage"))
+            self._style_picker.style_selected.connect(lambda s: self._set_style(s.filename))
+        else:
+            self._style_picker.set_current(current)
+        self._style_picker.show()
+        self._style_picker.raise_()
+        self._style_picker.activateWindow()
+
+    def _set_style(self, filename: str):
         if self._root is not None:
-            self._root.update_edited_stage(style=self._style.itemData(index) or "")
+            self._root.update_edited_stage(style=filename)
 
     def _add_stage(self):
         if self._root is None:
