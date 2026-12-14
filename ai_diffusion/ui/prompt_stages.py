@@ -28,6 +28,7 @@ from ..localization import translate as _
 from ..model.properties import Binding
 from ..model.region import RootRegion
 from ..prompt_stages import Stage
+from ..style import Styles
 from ..util import ensure
 from . import theme
 
@@ -306,6 +307,24 @@ class PromptStagesWidget(QWidget):
             )
             combo.setMinimumContentsLength(4)
 
+        self._style_label = QLabel(_("Style") + ":", self)
+        self._style = QComboBox(self)
+        self._style.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._style.setMinimumContentsLength(8)
+        self._style.setToolTip(
+            _(
+                "Sample this stage with the model, LoRAs, sampler and CFG of another style. "
+                "The model is swapped at the stage's start, which takes a few seconds; "
+                "it must be of the same kind as the main style's (eg. SDXL and Illustrious). "
+                "Applies when generating the whole image."
+            )
+        )
+        self._style.activated.connect(self._set_style)
+        Styles.list().changed.connect(self._fill_styles)
+        self._fill_styles()
+
         self._remove_button = QToolButton(self)
         self._remove_button.setIcon(theme.icon("remove"))
         self._remove_button.setAutoRaise(True)
@@ -366,6 +385,14 @@ class PromptStagesWidget(QWidget):
         layout.addWidget(self._timeline)
         layout.addLayout(header)
         layout.addWidget(self._modes)
+
+        self._style_row = QWidget(self)
+        style_row = QHBoxLayout(self._style_row)
+        style_row.setContentsMargins(0, 0, 0, 0)
+        style_row.setSpacing(4)
+        style_row.addWidget(self._style_label)
+        style_row.addWidget(self._style, 1)
+        layout.addWidget(self._style_row)
         layout.addWidget(self._warning)
 
     @property
@@ -452,9 +479,9 @@ class PromptStagesWidget(QWidget):
             self._positive_mode.setCurrentIndex(0 if stage.append else 1)
             modes = [m for m, _label in self._negative_modes]
             self._negative_mode.setCurrentIndex(modes.index(stage.negative_mode))
-        # Stage 1 is the main prompt and has no settings of its own
-        # Stage 1 is the main prompt: always there, its modes are those of the main fields
-        for widget in (self._remove_button, self._modes):
+            self._show_style(stage.style, active)
+        # Stage 1 is the main prompt: always there, its modes and style are the main ones
+        for widget in (self._remove_button, self._modes, self._style_row):
             widget.setVisible(stage is not None)
         has_negative = self._root is not None and self._root.negative_enabled
         self._negative_label.setVisible(stage is not None and has_negative)
@@ -495,6 +522,25 @@ class PromptStagesWidget(QWidget):
     def _set_negative_mode(self, index: int):
         if self._root is not None:
             self._root.update_edited_stage(negative_mode=self._negative_modes[index][0])
+
+    def _fill_styles(self):
+        self._style.clear()
+        self._style.addItem("", "")  # text set by _show_style, it names the previous stage
+        for style in sorted(Styles.list().filtered(), key=lambda s: s.name.lower()):
+            self._style.addItem(
+                theme.checkpoint_icon(style.architecture), style.name, style.filename
+            )
+        if self._root is not None:
+            self._update_display()
+
+    def _show_style(self, filename: str, active: int):
+        self._style.setItemText(0, _("Same as stage {number}", number=active))
+        index = self._style.findData(filename) if filename else 0
+        self._style.setCurrentIndex(max(index, 0))  # a deleted style counts as "same"
+
+    def _set_style(self, index: int):
+        if self._root is not None:
+            self._root.update_edited_stage(style=self._style.itemData(index) or "")
 
     def _add_stage(self):
         if self._root is None:

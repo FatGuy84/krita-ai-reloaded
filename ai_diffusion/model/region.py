@@ -531,6 +531,7 @@ def process_regions(
                 s.append,
                 s.negative,
                 s.negative_mode,
+                s.style,
             )
             for s in prompt_stages.parse(root.stages)
         ]

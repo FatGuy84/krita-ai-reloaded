@@ -266,8 +266,22 @@ Next to the timeline each stage has two settings:
   bar hatches that part, and a stage which lies completely inside it is flagged.
 * Random wildcards in a stage are evaluated on their own, so the main prompt's
   picks stay the same in every stage. Sequential `[[a|b]]` groups follow the
-  batch index like everywhere else. A `<lora:...>` tag in a stage applies to
-  the whole generation, because a LoRA cannot be switched off half way through.
+  batch index like everywhere else.
+* **Style per stage:** a stage can sample with another style (the *Style* row,
+  default *Same as stage N*). It brings that style's checkpoint, LoRAs, style
+  prompt and negative, sampler and CFG; step count, scheduler, VAE and
+  resolution stay the main style's. The sampler is then split at the stage
+  starts and each part continues on the noisy latent of the one before, with
+  its own model. The models must share a latent space (SDXL, Illustrious, Pony
+  and NoobAI mix; Flux with SDXL does not). Only one model is in VRAM at a
+  time — ComfyUI moves the other to RAM, so each switch costs a few seconds.
+* **LoRAs per stage:** once the sampler is split, a `<lora:...>` tag in a stage
+  applies to that stage only (an appending stage keeps the LoRAs before it, like
+  its text). The split also happens for LoRA tags alone, without another style.
+* Style and LoRA switching apply to whole-image *Generate* and *Refine*. With a
+  selection, in Live and for Krea 2 / Moss / Qwen Layered the stages switch
+  prompts only, stage LoRAs then apply to all steps and stage styles add only
+  their style prompts. A hires second pass uses the main style.
 * Stages apply to the root prompt only while the document has no regions.
 * Live uses only the main prompt unless you turn on **Stages** in its prompt bar
   (or *Use Stages in Live* in the stage bar's ⋮ menu): then the Live preview

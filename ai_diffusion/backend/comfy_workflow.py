@@ -352,14 +352,7 @@ class ComfyWorkflow:
         extent: Extent | None = None,
     ):
         self.sample_count += steps - start_at_step
-
-        if arch.is_flux_like:
-            positive = self.flux_guidance(cond.positive, cfg if cfg > 1 else 3.5)
-            guider = self.basic_guider(model, positive)
-        elif cfg == 1.0:
-            guider = self.basic_guider(model, cond.positive)
-        else:
-            guider = self.cfg_guider(model, cond, cfg)
+        guider = self._guider(model, cond, arch, cfg)
 
         sigmas = self.scheduler_sigmas(model, scheduler, steps, arch, extent)
         if start_at_step > 0:
@@ -374,6 +367,58 @@ class ComfyWorkflow:
             sigmas=sigmas,
             latent_image=latent_image,
         )[1]
+
+    def _guider(self, model: Output, cond: ConditioningOutput, arch: Arch, cfg: float):
+        if arch.is_flux_like:
+            positive = self.flux_guidance(cond.positive, cfg if cfg > 1 else 3.5)
+            return self.basic_guider(model, positive)
+        elif cfg == 1.0:
+            return self.basic_guider(model, cond.positive)
+        else:
+            return self.cfg_guider(model, cond, cfg)
+
+    def sampler_custom_stages(
+        self,
+        segments: list[tuple[Output, ConditioningOutput, float, str]],
+        starts: list[int],
+        latent_image: Output,
+        arch: Arch,
+        scheduler="normal",
+        steps=20,
+        start_at_step=0,
+        seed=-1,
+        extent: Extent | None = None,
+    ):
+        """Sample with a different model, conditioning, cfg and sampler per segment. Segment
+        i+1 starts at step `starts[i]` and continues on the noisy latent of segment i."""
+        self.sample_count += steps - start_at_step
+        sigmas = self.scheduler_sigmas(segments[0][0], scheduler, steps, arch, extent)
+        bounds = [0] + starts + [steps]
+        latent = latent_image
+        active = [
+            (segment, max(begin, start_at_step), end)
+            for segment, begin, end in zip(segments, bounds, bounds[1:])
+            if end > max(begin, start_at_step)  # a refine skips the early segments
+        ]
+        for index, ((model, cond, cfg, sampler), begin, end) in enumerate(active):
+            part = sigmas
+            if begin > 0:
+                _, part = self.split_sigmas(part, begin)
+            if end < steps:
+                part, _ = self.split_sigmas(part, end - begin)
+            is_last = index == len(active) - 1
+            output, denoised = self.add(
+                "SamplerCustomAdvanced",
+                output_count=2,
+                noise=self.random_noise(seed) if index == 0 else self.add_cached("DisableNoise", 1),
+                guider=self._guider(model, cond, arch, cfg),
+                sampler=self.sampler_select(sampler),
+                sigmas=part,
+                latent_image=latent,
+            )
+            # Later segments continue on the latent with the noise that is left
+            latent = denoised if is_last else output
+        return latent
 
     def scheduler_sigmas(
         self,

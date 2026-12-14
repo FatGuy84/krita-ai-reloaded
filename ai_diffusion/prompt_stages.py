@@ -22,15 +22,19 @@ class Stage(NamedTuple):
     append: bool = True
     negative: str = ""
     negative_mode: str = "inherit"
+    style: str = ""  # style file to sample this stage with, empty: the previous stage's
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "start": round(self.start, 4),
             "text": self.text,
             "append": self.append,
             "negative": self.negative,
             "negative_mode": self.negative_mode,
         }
+        if self.style:
+            result["style"] = self.style
+        return result
 
 
 def parse(data: Any) -> list[Stage]:
@@ -51,7 +55,9 @@ def parse(data: Any) -> list[Stage]:
             mode = "inherit"
         text = str(item.get("text", item.get("prompt", "")))
         negative = str(item.get("negative", ""))
-        result.append(Stage(start, text, bool(item.get("append", True)), negative, mode))
+        style = str(item.get("style", "") or "")
+        append = bool(item.get("append", True))
+        result.append(Stage(start, text, append, negative, mode, style))
     result.sort(key=lambda s: s.start)
     return result[: max_stages - 1]
 
@@ -126,6 +132,9 @@ def summary(stages: list[Stage], steps: int = 0) -> str:
         if steps:
             when += f" (step {to_step(s.start, steps)})"
         part = f"{when} {'+' if s.append else '='} {s.text}"
+        if s.style:
+            name = s.style.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".json")
+            part += f" [style {name}]"
         if s.negative_mode != "inherit":
             part += f" [neg {'+' if s.negative_mode == 'append' else '='} {s.negative}]"
         parts.append(part)

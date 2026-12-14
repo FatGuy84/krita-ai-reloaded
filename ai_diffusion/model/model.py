@@ -498,7 +498,9 @@ class DocumentModel(QObject, ObservableProperties):
                             params.ref_layers,
                             batch_index=i,
                         )
-                        input.conditioning = next_prompt.conditioning
+                        input.conditioning = workflow.reuse_stage_setup(
+                            next_prompt.conditioning, input.conditioning
+                        )
                         params.metadata = params.metadata | next_prompt.metadata
                         params.name = params.metadata.get("prompt_eval", params.name)
                         if prompt_loras_0 is not None:

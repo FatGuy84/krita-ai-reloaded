@@ -545,7 +545,7 @@ def create_prompt_source(params: JobParams):
     meta = params.metadata
     prompts = {"prompt": meta.get("prompt", ""), "negative_prompt": meta.get("negative_prompt", "")}
     if isinstance(stages := meta.get("prompt_stages"), list) and stages:
-        keys = ("start", "prompt", "append", "negative", "negative_mode")
+        keys = ("start", "prompt", "append", "negative", "negative_mode", "style")
         prompts["prompt_stages"] = [
             {k: s[k] for k in keys if k in s} for s in stages if isinstance(s, dict)
         ]
@@ -562,6 +562,8 @@ def _stages_metadata(stages: list, steps: int):
             when += f" (step {round(start * steps)})"
         positive = s.get("prompt_final", s.get("prompt", ""))
         part = f"Stage {number} from {when}: {positive}"
+        if style := s.get("style_name"):
+            part += f" | Style: {style}"
         if "negative_final" in s:
             part += f" | Negative: {s['negative_final']}"
         parts.append(part)

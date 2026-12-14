@@ -12,7 +12,7 @@ from ..files import FileFormat, FileLibrary
 from ..image import Bounds, Extent, Image, ImageCollection, Mask, multiple_of
 from ..localization import translate as _
 from ..settings import PerformanceSettings, settings
-from ..style import SamplerPresets, Style, StyleSettings
+from ..style import SamplerPresets, Style, Styles, StyleSettings
 from ..text import (
     eval_wildcards,
     eval_wildcards_keep_comments,
@@ -425,6 +425,10 @@ class StagePrompt(NamedTuple):
     start: float
     positive: TextPrompt
     negative: TextPrompt | None
+    style_prompt: str | None = None  # instead of the conditioning's, if set
+    models: CheckpointInput | None = None  # samples its steps with its own model if set
+    sampler: str = ""
+    cfg_scale: float = 0.0
 
 
 @dataclass
@@ -459,6 +463,10 @@ class Conditioning:
                     s.start,
                     prompt(known_pos, s.positive),
                     prompt(known_neg, s.negative) if negative else None,
+                    s.style_prompt,
+                    s.models,
+                    s.sampler,
+                    s.cfg_scale,
                 )
                 for s in i.stages
             ]
@@ -489,6 +497,15 @@ class Conditioning:
     @property
     def all_control(self):
         return self.control + [c for r in self.regions for c in r.control]
+
+    @property
+    def has_stage_models(self):
+        return any(s.models is not None for s in self.stages)
+
+    def without_stages(self):
+        result = self.copy()
+        result.stages = []
+        return result
 
     @property
     def language(self):
@@ -531,7 +548,7 @@ def encode_prompt(
         positive = cond.positive.encode(w, clip, cond.style_prompt, ref_images)
         neg_images = ref_images if clip.arch is Arch.krea2 else None
         negative = cond.negative.encode(w, clip, images=neg_images) if cond.negative else positive
-        if cond.stages and not cond.regions:
+        if cond.stages and not cond.regions and not cond.has_stage_models:
             positives = [cond.positive] + [s.positive for s in cond.stages]
             positive = _encode_prompt_stages(w, cond, clip, positives, ref_images)
             negatives = [cond.negative] + [s.negative for s in cond.stages]
@@ -570,17 +587,75 @@ def _encode_prompt_stages(
 ):
     # Each stage conditions only its own slice of the schedule. The ranges are fractions
     # of the full schedule, so a refine which skips the start also skips the early stages.
-    style_prompt = cond.style_prompt if with_style else None
+    style_prompts = [cond.style_prompt] + [
+        cond.style_prompt if s.style_prompt is None else s.style_prompt for s in cond.stages
+    ]
     starts = [0.0] + [s.start for s in cond.stages]
     ends = starts[1:] + [1.0]
     result: Output | None = None
-    for prompt, start, end in zip(prompts, starts, ends):
+    for prompt, style_prompt, start, end in zip(prompts, style_prompts, starts, ends):
         if end <= start or prompt is None:
             continue
-        encoded = prompt.encode(w, clip, style_prompt, images)
+        encoded = prompt.encode(w, clip, style_prompt if with_style else None, images)
         ranged = w.conditioning_step_range(encoded, (start, end))
         result = ranged if result is None else w.conditioning_combine(result, ranged)
     return ensure(result)
+
+
+def sample(
+    w: ComfyWorkflow,
+    model: Output,
+    prompt: ConditioningOutput,
+    latent: Output,
+    sampling: SamplingInput,
+    extent: Extent,
+    cond: Conditioning,
+    vae: Output,
+    models: ModelDict,
+    image: Output | None = None,
+    image_latent: Output | None = None,
+    tiled_vae=False,
+):
+    """Run the sampler, split into one part per prompt stage when stages have their own model.
+    `model` and `prompt` are the first stage's, the others are set up the same way."""
+    params = _sampler_params(sampling, extent)
+    if not cond.has_stage_models:
+        return w.sampler_custom_advanced(model, prompt, latent, models.arch, **params)
+
+    ref_images = [image] if image is not None else []
+    ref_images += [c.image.load(w) for c in cond.all_control if c.mode.is_ip_adapter]
+    segments = [(model, prompt, sampling.cfg_scale, sampling.sampler)]
+    for stage in cond.stages:
+        stage_model, clip, _ = load_checkpoint_with_lora(w, ensure(stage.models), models.all)
+        stage_model = apply_ip_adapter(w, stage_model, cond.control, models)
+        style_prompt = cond.style_prompt if stage.style_prompt is None else stage.style_prompt
+        positive = stage.positive.encode(w, clip, style_prompt, ref_images)
+        negative = stage.negative.encode(w, clip) if stage.negative else positive
+        stage_model, stage_prompt = apply_control(
+            w,
+            stage_model,
+            ConditioningOutput(positive, negative),
+            cond.all_control,
+            extent,
+            vae,
+            models,
+        )
+        stage_prompt = apply_reference_conditioning(
+            w, stage_prompt, image, image_latent, cond, vae, models.arch, tiled_vae
+        )
+        segments.append((stage_model, stage_prompt, stage.cfg_scale, stage.sampler))
+    starts = [prompt_stages.to_step(s.start, sampling.total_steps) for s in cond.stages]
+    return w.sampler_custom_stages(
+        segments,
+        starts,
+        latent,
+        models.arch,
+        scheduler=sampling.scheduler,
+        steps=sampling.total_steps,
+        start_at_step=sampling.start_step,
+        seed=sampling.seed,
+        extent=extent,
+    )
 
 
 def apply_attention_mask(
@@ -1003,8 +1078,10 @@ def generate(
     prompt = apply_reference_conditioning(
         w, prompt, None, None, cond, vae, models.arch, checkpoint.tiled_vae
     )
-    sample_params = _sampler_params(sampling, extent.initial)
-    out_latent = w.sampler_custom_advanced(model, prompt, latent, models.arch, **sample_params)
+    out_latent = sample(
+        w, model, prompt, latent, sampling, extent.initial, cond, vae, models,
+        tiled_vae=checkpoint.tiled_vae,
+    )  # fmt: skip
     out_image = scale_refine_and_decode(
         extent, w, cond, sampling, out_latent, model_orig, clip, vae, models, checkpoint.tiled_vae
     )
@@ -1296,8 +1373,10 @@ def refine(
     prompt = apply_reference_conditioning(
         w, prompt, in_image, latent, cond, vae, models.arch, checkpoint.tiled_vae
     )
-    sampler_params = _sampler_params(sampling, extent.desired)
-    sampler = w.sampler_custom_advanced(model, prompt, latent_batch, models.arch, **sampler_params)
+    sampler = sample(
+        w, model, prompt, latent_batch, sampling, extent.desired, cond, vae, models,
+        image=in_image, image_latent=latent, tiled_vae=checkpoint.tiled_vae,
+    )  # fmt: skip
     sampler = pack_latent_layers(w, sampler, misc)
     out_image = vae_decode(w, vae, sampler, checkpoint.tiled_vae)
     out_image = w.nsfw_filter(out_image, sensitivity=misc.nsfw_filter)
@@ -1943,10 +2022,10 @@ def prepare_prompts(
             seed, batch_index, files, ref_layers, ref_names, layer_replace, lora_triggers
         )
         stage_input.instructions = (arch, inpaint) if has_instructions else None
-        cond.stages, stages_meta, stage_loras = _prepare_prompt_stages(
-            cond, style, cfg == 1.0, stage_input
-        )
-        extra_loras = unique(extra_loras + stage_loras, key=lambda l: l.name)
+        stage_input.loras = extra_loras
+        # Stage LoRAs stay with their stage: `prepare` decides whether the sampling is split
+        # so they apply to that stage only, or whether they join the others.
+        cond.stages, stages_meta = _prepare_prompt_stages(cond, style, cfg == 1.0, stage_input)
         meta["prompt_stages"] = stages_meta
     else:
         cond.stages = []
@@ -1982,6 +2061,7 @@ class _StagePrep:
     layer_replace: str
     lora_triggers: str
     instructions: tuple[Arch, InpaintMode | None] | None = None
+    loras: list[LoraInput] = field(default_factory=list)  # from the main prompt
 
 
 def _prepare_prompt_stages(cond: ConditioningInput, style: Style, no_negative: bool, p: _StagePrep):
@@ -1990,20 +2070,28 @@ def _prepare_prompt_stages(cond: ConditioningInput, style: Style, no_negative: b
     previous stage's if it appends, so the first stage's random picks stay the same."""
     stages: list[PromptStage] = []
     meta: list[dict[str, Any]] = []
-    loras: list[LoraInput] = []
+    styles = Styles.list()
     positive, negative = cond.positive, cond.negative
+    previous_style, loras = style, p.loras
     for index, stage in enumerate(cond.stages, 1):
         seed = p.seed + index
+        stage_style = (styles.find(stage.style) if stage.style else None) or previous_style
         text = strip_prompt_comments(stage.positive)
         text = eval_wildcards(text, seed, p.batch_index)
-        text, stage_loras = extract_loras(text, p.files.loras)
-        loras += stage_loras
+        text, own_loras = extract_loras(text, p.files.loras)
+        # Like the text, an appending stage keeps the LoRAs of the stage before it
+        loras = unique((loras if stage.append else []) + own_loras, key=lambda l: l.name)
         text = replace_layers(text, p.ref_layers, p.layer_replace)
         text = replace_reference_names(text, p.ref_names, p.layer_replace)
+        triggers = p.lora_triggers
+        if stage_style.filename != style.filename:
+            triggers = _collect_lora_triggers(stage_style.get_models([]).loras, p.files)
         if stage.append:
             text = prompt_stages.join(positive, text)
+            if stage_style.filename != previous_style.filename:
+                text += triggers
         else:
-            text += p.lora_triggers
+            text += triggers
             if p.instructions:
                 text = build_instructions(replace(cond, positive=text), *p.instructions)
 
@@ -2015,22 +2103,33 @@ def _prepare_prompt_stages(cond: ConditioningInput, style: Style, no_negative: b
             if mode == "append":
                 neg = prompt_stages.join(negative, neg)
             else:
-                neg = merge_prompt(neg, style.negative_prompt, cond.language)
+                neg = merge_prompt(neg, stage_style.negative_prompt, cond.language)
         else:
             neg = negative
 
-        stages.append(PromptStage(stage.start, text, False, neg, "replace"))
-        meta.append({
+        is_other_style = stage_style.filename != style.filename
+        style_prompt = stage_style.style_prompt if is_other_style else None
+        final_style = cond.style if style_prompt is None else style_prompt
+        stages.append(
+            PromptStage(
+                stage.start, text, False, neg, "replace", stage_style.filename, style_prompt, loras
+            )
+        )
+        entry = {
             "start": stage.start,
             "prompt": stage.positive,
             "append": stage.append,
             "negative": stage.negative,
             "negative_mode": mode,
-            "prompt_final": merge_prompt(text, cond.style, cond.language) if text else "",
+            "prompt_final": merge_prompt(text, final_style, cond.language) if text else "",
             "negative_final": neg,
-        })  # fmt: skip
-        positive, negative = text, neg
-    return stages, meta, loras
+        }
+        if stage.style:
+            entry["style"] = stage_style.filename
+            entry["style_name"] = stage_style.name
+        meta.append(entry)
+        positive, negative, previous_style = text, neg, stage_style
+    return stages, meta
 
 
 def prepare(
@@ -2144,11 +2243,76 @@ def prepare(
     if arch is Arch.sdxl and i.inpaint and i.inpaint.use_inpaint_model:
         i.models.dynamic_caching = False  # inpaint model incompatible with dynamic caching
 
+    if cond.stages:
+        main_loras = loras or []
+        split = kind in (WorkflowKind.generate, WorkflowKind.refine) and not is_live
+        # These patch the model in ways the extra stage models don't repeat
+        split = split and arch not in (Arch.krea2, Arch.moss, Arch.qwen_l)
+        split = split and any(
+            s.style != style.filename or s.loras != main_loras for s in cond.stages
+        )
+        if split:
+            cond.stages = [
+                _prepare_stage_model(s, i.models, style, models, files, perf, model_set)
+                for s in cond.stages
+            ]
+        else:  # one model for all steps: stage LoRAs apply to the whole generation
+            stage_loras = [l for s in cond.stages for l in s.loras]
+            i.models.loras = unique(i.models.loras + stage_loras, key=lambda l: l.name)
+            cond.stages = [replace(s, loras=[]) for s in cond.stages]
+
     i.batch_count = 1 if is_live else i.batch_count
     i.images.layer_count = layer_count if arch is Arch.qwen_l else 1
     i.color_match = 1.0 if settings.color_match else 0.0
     i.nsfw_filter = settings.nsfw_filter
     return i
+
+
+def reuse_stage_setup(cond: ConditioningInput, previous: ConditioningInput | None):
+    """Prompts evaluated again for the next image of a batch keep the stage models (or the
+    merged stage LoRAs) which `prepare` set up for the first one."""
+    if previous is None or len(previous.stages) != len(cond.stages):
+        return cond
+    cond.stages = [
+        replace(s, loras=[], models=p.models, sampler=p.sampler, cfg_scale=p.cfg_scale)
+        for s, p in zip(cond.stages, previous.stages)
+    ]
+    return cond
+
+
+def _prepare_stage_model(
+    stage: PromptStage,
+    main: CheckpointInput,
+    main_style: Style,
+    models: ClientModels,
+    files: FileLibrary,
+    perf: PerformanceSettings,
+    model_set: ModelDict,
+):
+    style = Styles.list().find(stage.style) or main_style
+    arch = resolve_arch(style, models)
+    # Sampling continues on the other model's latent, so it must use the same latent space
+    if not (arch is main.version or (arch.is_sdxl_like and main.version.is_sdxl_like)):
+        raise ValueError(
+            _(
+                "The prompt stage style '{style}' uses a different kind of model than '{main}'",
+                style=style.name,
+                main=main_style.name,
+            )
+        )
+    checkpoint = style.get_models(models.checkpoints)
+    checkpoint.version = arch
+    checkpoint.loras = unique(checkpoint.loras + stage.loras, key=lambda l: l.name)
+    checkpoint.loras += _get_sampling_lora(style, False, model_set, models)
+    # Face LoRA and other extras of the main model which don't come from style or prompt
+    extras = [l for l in main.loras if l.name == model_set.lora.find("face")]
+    checkpoint.loras = unique(checkpoint.loras + extras, key=lambda l: l.name)
+    checkpoint.dynamic_caching = main.dynamic_caching
+    checkpoint.tiled_vae = main.tiled_vae
+    _check_server_has_models(checkpoint, [], models, files, style.name)
+    preset = SamplerPresets.instance()[style.sampler]
+    cfg = style.cfg_scale or preset.cfg
+    return replace(stage, models=checkpoint, sampler=preset.sampler, cfg_scale=cfg)
 
 
 def prepare_upscale_simple(image: Image, model: str, factor: float):

@@ -115,6 +115,16 @@ class PromptStage:
     append: bool = True  # add to the previous stage's prompt instead of replacing it
     negative: str = ""
     negative_mode: str = "inherit"  # inherit, append or replace the previous negative prompt
+    # Before workflow.prepare_prompts: the stage's style file, empty for the previous one's.
+    # After: the style file it samples with.
+    style: str = ""
+    style_prompt: str | None = None  # replaces the conditioning's style prompt if set
+    loras: list[LoraInput] = field(default_factory=list)  # from the stage's prompt
+    # Set by workflow.prepare when stages sample with their own model: the sampling is
+    # then split at the stage starts, each part with its stage's model, sampler and cfg.
+    models: CheckpointInput | None = None
+    sampler: str = ""
+    cfg_scale: float = 0.0
 
 
 @dataclass
