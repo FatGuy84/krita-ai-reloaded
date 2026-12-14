@@ -27,11 +27,13 @@ from PyQt5.QtWidgets import (
 )
 
 from .. import prompt_stages
+from ..backend.client import resolve_arch
 from ..localization import translate as _
 from ..model.properties import Binding
 from ..model.region import RootRegion
+from ..model.root import root
 from ..prompt_stages import Stage
-from ..style import Styles
+from ..style import Style, Styles
 from ..util import ensure
 from . import theme
 
@@ -253,6 +255,11 @@ class StageTimeline(QWidget):
         super().leaveEvent(a0)
 
 
+def _style_icon(style: Style):
+    # Most styles leave the architecture on "auto", it comes from the checkpoint
+    return theme.checkpoint_icon(resolve_arch(style, root.connection.client_if_connected))
+
+
 class PromptStagesWidget(QWidget):
     """Prompts which take over from the main prompt part way through sampling. The
     prompt fields above show the stage selected in the timeline, this bar holds the
@@ -334,6 +341,7 @@ class PromptStagesWidget(QWidget):
         self._style_reset.setToolTip(_("Use the style of the previous stage"))
         self._style_reset.clicked.connect(lambda: self._set_style(""))
         Styles.list().changed.connect(self._update_display)
+        root.connection.state_changed.connect(self._update_display)  # icons need the models
 
         self._remove_button = QToolButton(self)
         self._remove_button.setIcon(theme.icon("remove"))
@@ -550,10 +558,10 @@ class PromptStagesWidget(QWidget):
         own, inherited = self._stage_style(active)  # a deleted style counts as "same"
         if own is not None:
             self._style.setText(own.name)
-            self._style.setIcon(theme.checkpoint_icon(own.architecture))
+            self._style.setIcon(_style_icon(own))
         else:
             self._style.setText(_("Same as stage {number}", number=active))
-            self._style.setIcon(theme.checkpoint_icon(inherited.architecture))
+            self._style.setIcon(_style_icon(inherited))
         self._style_reset.setVisible(own is not None)
 
     def _open_style_picker(self):
