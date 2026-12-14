@@ -172,6 +172,7 @@ class RootRegion(QObject, ObservableProperties):
     # fields show (0 = the first), not saved.
     stages_enabled = Property(False, persist=True)
     stages = Property([], persist=True)
+    stages_live = Property(False, persist=True)  # Live samples with the stages too
     active_stage = Property(0)
     control: ControlLayerList
 
@@ -179,6 +180,7 @@ class RootRegion(QObject, ObservableProperties):
     negative_changed = pyqtSignal(str)
     stages_enabled_changed = pyqtSignal(bool)
     stages_changed = pyqtSignal(list)
+    stages_live_changed = pyqtSignal(bool)
     active_stage_changed = pyqtSignal(int)
     prompt_text_changed = pyqtSignal(str)
     negative_text_changed = pyqtSignal(str)

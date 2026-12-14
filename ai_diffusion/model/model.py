@@ -644,7 +644,9 @@ class DocumentModel(QObject, ObservableProperties):
         if mask is not None or workflow_kind is WorkflowKind.refine:
             image = self._get_current_image(bounds, exclude_internal=False)
 
-        conditioning, job_regions = process_regions(regions, bounds)
+        conditioning, job_regions = process_regions(
+            regions, bounds, with_stages=regions.stages_live
+        )
         conditioning.language = self.prompt_translation_language
         conditioning, ref_layers = self._add_reference_layers(conditioning)
         conditioning, loras, _ = workflow.prepare_prompts(

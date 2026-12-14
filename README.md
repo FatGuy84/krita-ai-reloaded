@@ -268,8 +268,14 @@ Next to the timeline each stage has two settings:
   picks stay the same in every stage. Sequential `[[a|b]]` groups follow the
   batch index like everywhere else. A `<lora:...>` tag in a stage applies to
   the whole generation, because a LoRA cannot be switched off half way through.
-* Stages apply to the root prompt only while the document has no regions. The
-  Live workspace ignores them and its prompt fields always show the main prompt.
+* Stages apply to the root prompt only while the document has no regions.
+* Live uses only the main prompt unless you turn on **Stages** in its prompt bar
+  (or *Use Stages in Live* in the stage bar's ⋮ menu): then the Live preview
+  samples with all stages too. Its prompt fields still show the main prompt;
+  the stages are edited in Generate.
+* *Copy All Prompts* in the ⋮ menu puts every stage on the clipboard, each with
+  its start step and the complete prompt and negative it samples with, ready to
+  paste elsewhere.
 * History keeps the stages: the tooltip lists them and *Apply prompt* restores
   them. Saved PNGs (with *Save image metadata* on) get a `Prompt stages:` entry
   listing every stage's start and the full prompt and negative it ran with, and

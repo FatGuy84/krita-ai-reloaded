@@ -89,6 +89,35 @@ def join(previous: str, text: str):
     return ", ".join(t for t in (previous, text) if t)
 
 
+def resolve(positive: str, negative: str, stages: list[Stage]):
+    """The full positive and negative prompt each stage samples with, stage 1 first."""
+    result = [(positive, negative)]
+    for s in stages:
+        pos, neg = result[-1]
+        pos = join(pos, s.text) if s.append else s.text
+        if s.negative_mode == "append":
+            neg = join(neg, s.negative)
+        elif s.negative_mode == "replace":
+            neg = s.negative
+        result.append((pos, neg))
+    return result
+
+
+def as_text(positive: str, negative: str, stages: list[Stage], steps: int = 0) -> str:
+    """All stages as readable text, each with its complete prompt, to paste elsewhere."""
+    starts = [0.0] + [s.start for s in stages]
+    blocks = []
+    for i, ((pos, neg), start) in enumerate(zip(resolve(positive, negative, stages), starts)):
+        when = (
+            f"from step {to_step(start, steps)}/{steps}" if steps else f"from {round(start * 100)}%"
+        )
+        lines = [f"Stage {i + 1} {when}", pos]
+        if neg:
+            lines.append(f"Negative: {neg}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def summary(stages: list[Stage], steps: int = 0) -> str:
     """Short description for the history tooltip."""
     parts = []

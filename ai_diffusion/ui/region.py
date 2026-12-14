@@ -388,7 +388,10 @@ class ActiveRegionWidget(QFrame):
             self._bindings = [
                 bind(region, positive, self.positive, "text"),
                 bind(region, negative, self.negative, "text"),
-                bind_toggle(region, "stages_enabled", self._stages_button),
+                # Live only decides whether it samples with the stages edited in Generate
+                bind_toggle(
+                    region, "stages_live" if self.is_slim else "stages_enabled", self._stages_button
+                ),
                 region.stages_enabled_changed.connect(self._update_stages_visibility),
                 region.active_stage_changed.connect(self._update_stage_placeholders),
                 region.stages_changed.connect(self._update_stage_placeholders),
@@ -435,7 +438,12 @@ class ActiveRegionWidget(QFrame):
     def _update_stages_visibility(self, *_args):
         # Stages belong to the root prompt of the generate workspace, not to regions or Live
         is_root = isinstance(self._region, RootRegion)
-        self._stages_button.setVisible(is_root and not self.is_slim)
+        self._stages_button.setVisible(is_root and (not self.is_slim or self._root.stages_enabled))
+        if self.is_slim:
+            tip = _("Sample the Live preview with the prompt stages set up in Generate")
+        else:
+            tip = _("Prompt stages: switch to a different prompt part way through the sampling steps")  # fmt: skip
+        self._stages_button.setToolTip(tip)
         show = is_root and not self.is_slim and self._root.stages_enabled
         self.stages.root = self._root if show else None
         self.stages.setVisible(show)

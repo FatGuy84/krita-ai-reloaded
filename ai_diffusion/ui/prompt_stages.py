@@ -6,6 +6,7 @@ from PyQt5.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QGuiApplication,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -15,6 +16,7 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -26,6 +28,7 @@ from ..localization import translate as _
 from ..model.properties import Binding
 from ..model.region import RootRegion
 from ..prompt_stages import Stage
+from ..util import ensure
 from . import theme
 
 _colors_dark = ["#4a4580", "#1f5f4e", "#7a3d26", "#713550", "#3d5a80", "#6b5a1f"]
@@ -315,6 +318,23 @@ class PromptStagesWidget(QWidget):
         self._add_button.setToolTip(_("Add a prompt which takes over later in the sampling"))
         self._add_button.clicked.connect(self._add_stage)
 
+        self._menu = QMenu(self)
+        self._live_action = ensure(self._menu.addAction(_("Use Stages in Live")))
+        self._live_action.setCheckable(True)
+        self._live_action.setToolTip(_("Live preview samples with all stages, not only stage 1"))
+        self._live_action.toggled.connect(self._set_live)
+        self._copy_action = ensure(
+            self._menu.addAction(theme.icon("copy-image"), _("Copy All Prompts"))
+        )
+        self._copy_action.triggered.connect(self._copy_prompts)
+        self._menu_button = QToolButton(self)
+        self._menu_button.setIcon(theme.icon("more"))
+        self._menu_button.setAutoRaise(True)
+        self._menu_button.setToolTip(_("Use the stages in Live, or copy all their prompts"))
+        self._menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._menu_button.setMenu(self._menu)
+        self._menu_button.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+
         self._warning = QLabel(self)
         self._warning.setWordWrap(True)
         self._warning.setStyleSheet(f"color: {theme.yellow}; font-style: italic;")
@@ -328,6 +348,7 @@ class PromptStagesWidget(QWidget):
         header.addWidget(self._when, 1)
         header.addWidget(self._remove_button)
         header.addWidget(self._add_button)
+        header.addWidget(self._menu_button)
 
         self._modes = QWidget(self)
         modes = QHBoxLayout(self._modes)
@@ -362,6 +383,7 @@ class PromptStagesWidget(QWidget):
             model = root._model
             self._bindings = [
                 root.stages_changed.connect(self._update),
+                root.stages_live_changed.connect(self._update_live),
                 root.active_stage_changed.connect(self._update),
                 root.negative_enabled_changed.connect(self._update),
                 root.added.connect(self._update),
@@ -371,7 +393,25 @@ class PromptStagesWidget(QWidget):
                 model.sampling_position_changed.connect(self._timeline.set_progress),
             ]
             self._timeline.set_progress(model.sampling_position)
+            self._update_live()
             self._update()
+
+    def _update_live(self, *_args):
+        if self._root is not None:
+            self._live_action.setChecked(self._root.stages_live)
+
+    def _set_live(self, checked: bool):
+        if self._root is not None:
+            self._root.stages_live = checked
+
+    def _copy_prompts(self):
+        if self._root is None:
+            return
+        negative = self._root.negative if self._root.negative_enabled else ""
+        stages = prompt_stages.parse(self._root.stages)
+        text = prompt_stages.as_text(self._root.positive, negative, stages, self._steps)
+        if clipboard := QGuiApplication.clipboard():
+            clipboard.setText(text)
 
     @property
     def _active(self):
